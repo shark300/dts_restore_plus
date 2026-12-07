@@ -291,10 +291,6 @@ else
 fi
 
 echo
-echo "=== C4 MAT output transaction (mock only) ==="
-$CC -std=c11 -O2 -Wall -Wextra -Werror -o "$WORK/test-lgroute-mat-format" "$HERE/test-lgroute-mat-format.c"
-"$WORK/test-lgroute-mat-format"
-echo
 echo "=== 13. TrueHD fallback switching (Linux + GStreamer development files) ==="
 if [ "$(uname -s)" = Linux ] && pkg-config --exists gstreamer-1.0 2>/dev/null; then
   $CC -std=c11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter \
@@ -352,6 +348,11 @@ if [ "$(uname -s)" = Linux ] && pkg-config --exists gstreamer-audio-1.0 "gstream
 else
   echo "skip  Linux, GStreamer 1.14-1.18 and FFmpeg development files required"
 fi
+
+echo
+echo "=== 18. C4 MAT output transaction (mock only) ==="
+$CC -std=c11 -O2 -Wall -Wextra -Werror -o "$WORK/test-lgroute-mat-format" "$HERE/test-lgroute-mat-format.c"
+"$WORK/test-lgroute-mat-format"
 
 echo
 echo "=== ALL CHECKS PASSED ==="
