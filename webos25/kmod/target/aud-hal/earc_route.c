@@ -34,6 +34,8 @@ static u32 hooks_registered, probe_registered, gate_open, gate_opened_by_us, sel
 static u32 calls_seen, calls_matched, overrides, nomatch_prints;
 static u32 selftest_hits;
 static void *window_task;
+/* On-demand diagnostic: one outstanding nonzero request, completed by the worker. */
+static u32 audit_request, audit_completed, audit_ready;
 /* DTS-HD: the two _cb_output_status probes. */
 static struct target_kprobe hd_name_probe, hd_status_probe, redirect_probe;
 static u32 hd_probes_registered, hd_name_entries;
@@ -818,7 +820,21 @@ static void input_unmute(unsigned int decoder) {
     }
 }
 
-/* 100 ms tick (no new import for a clock): format subscriptions and deferred mute recovery. */
+/* Reuse the load-time audit in process context, never in a probe handler.
+ * The HAL words are sampled separately from the mutex-protected graph and clock. */
+static void live_audit(void) {
+    u32 request = __atomic_load_n(&audit_request, __ATOMIC_ACQUIRE);
+    if (!request || request == __atomic_load_n(&audit_completed, __ATOMIC_RELAXED) ||
+        !__atomic_load_n(&audit_ready, __ATOMIC_ACQUIRE)) return;
+    printk("\0016earc_route: live audit begin request=%u app_route=%u\n", request, APP_ROUTE());
+    printk("\0016earc_route: live eARC nonpcm=%u rate=%u channels=%u acmod=%u mode=%u CS0=%08x CS2=%08x\n",
+           WORD(nonpcm), WORD(rate), WORD(channel_count), WORD(acmod), WORD(control) & 7, WORD(cs0), WORD(cs2));
+    audit();
+    printk("\0016earc_route: live audit end request=%u app_route=%u\n", request, APP_ROUTE());
+    __atomic_store_n(&audit_completed, request, __ATOMIC_RELEASE);
+}
+
+/* 100 ms tick (no new import for a clock): format subscriptions, deferred mute recovery and requested audits. */
 static int window_thread(void *unused) {
     (void)unused;
     while (!kthread_should_stop()) {
@@ -830,6 +846,7 @@ static int window_thread(void *unused) {
         pending = __atomic_exchange_n(&mute_pending, 0, __ATOMIC_ACQUIRE);
         if (pending & 1) input_unmute(0);
         if (pending & 2) input_unmute(1);
+        if (!kthread_should_stop()) live_audit();
     }
     return 0;
 }
@@ -909,6 +926,7 @@ static int adec_slots_ok(int need_open) {
 /* Tears down whatever the session set up, in reverse order. Safe to call when
  * nothing was set. */
 static void passthrough_cleanup(void) {
+    __atomic_store_n(&audit_ready, 0, __ATOMIC_RELEASE);
     if (mute_registered) { unregister_kprobe(&mute_probe); mute_registered = 0; }
     if (input_probes_registered == 2) { unregister_kprobe(&input_start_probe); input_probes_registered = 1; }
     if (window_task) { kthread_stop(window_task); window_task = (void *)0; }
@@ -1020,6 +1038,7 @@ static int session(void) {
     if (gate_native || hd_native)
         printk("\0016earc_route: stock kernel already has%s%s; left as it is\n", gate_native ? " the open DTS gate" : "",
                hd_native ? " codec-7 acceptance and its name (no _cb_output_status probes placed)" : "");
+    __atomic_store_n(&audit_ready, 1, __ATOMIC_RELEASE);
     return 0;
 undo:
     passthrough_cleanup();
@@ -1138,6 +1157,9 @@ EARC_PARAM_TABLE = {
     {"mode", &__this_module, &uint_operations, 0400, -1, 0, &mode},
     {"mute_registered", &__this_module, &uint_operations, 0400, -1, 0, &mute_registered},
     {"mute_fixes", &__this_module, &uint_operations, 0400, -1, 0, &mute_fixes},
+    /* Root requests an audit by changing the sequence number; completion is read-only. */
+    {"audit_request", &__this_module, &uint_operations, 0600, -1, 0, &audit_request},
+    {"audit_completed", &__this_module, &uint_operations, 0400, -1, 0, &audit_completed},
     /* Session read-only state. */
     {"gate_open", &__this_module, &uint_operations, 0400, -1, 0, &gate_open},
     {"gate_opened_by_us", &__this_module, &uint_operations, 0400, -1, 0, &gate_opened_by_us},
