@@ -47,6 +47,8 @@ void lgroute_disarm (LgRoute *route);
 GstCaps *lgroute_carrier_caps (void);
 gboolean lgroute_mat_stage (LgRoute *route, GstBuffer *buffer);
 gboolean lgroute_mat_unsafe (void);
+typedef enum { LG_TRUEHD_UPSTREAM, LG_TRUEHD_C4_MAT, LG_TRUEHD_DECODE } LgTruehdRoute;
+LgTruehdRoute lgroute_truehd_profile (void);
 /* One line in the tester-visible route log. */
 void lgroute_log (const gchar *format, ...) G_GNUC_PRINTF (1, 2);
 #endif

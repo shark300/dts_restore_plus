@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/utsname.h>
 #include <unistd.h>
 
 #define MODULE_GRAPH "/proc/aaudio/dot_module_connection"
@@ -299,8 +300,52 @@ static void report_pcm (LgRoute *route)
     session_unref (session);
 }
 
+/* Exact measured C4 identity, independent of the shared kernel release.
+ * The experimental marker must contain an independently reviewed sink
+ * SHA-256. An empty legacy marker never authorises a format change. */
+LgTruehdRoute lgroute_truehd_profile (void)
+{
+  gchar *cmdline = NULL, *expected = NULL, *actual = NULL;
+  struct utsname kernel;
+  gboolean c4 = FALSE, chip = FALSE, firmware = FALSE, ok = FALSE;
+  if (!g_file_get_contents ("/proc/cmdline", &cmdline, NULL, NULL))
+    return LG_TRUEHD_UPSTREAM;
+  gchar **args = g_strsplit_set (cmdline, " \t\r\n", -1);
+  for (guint i = 0; args[i]; i++) {
+    if (!strcmp (args[i], "modelName=OLED77C47LA") ||
+        g_str_has_prefix (args[i], "modelName=OLED77C47LA."))
+      c4 = TRUE;
+    if (!strcmp (args[i], "chip=O22A3"))
+      chip = TRUE;
+    if (!strcmp (args[i], "sver=4.07.45"))
+      firmware = TRUE;
+  }
+  g_strfreev (args);
+  g_free (cmdline);
+  if (!c4)
+    return LG_TRUEHD_UPSTREAM;
+  if (chip && firmware && !uname (&kernel) &&
+      !strcmp (kernel.release, "5.4.268-329.ptl4tv.5") &&
+      g_file_get_contents (MAT_AUTO, &expected, NULL, NULL)) {
+    g_strstrip (expected);
+    if (strlen (expected) == 64) {
+      GMappedFile *file = g_mapped_file_new (SINK_PLUGIN, FALSE, NULL);
+      if (file) {
+        actual = g_compute_checksum_for_data (G_CHECKSUM_SHA256,
+            (const guchar *) g_mapped_file_get_contents (file),
+            g_mapped_file_get_length (file));
+        ok = actual && !strcmp (actual, expected);
+        g_mapped_file_unref (file);
+      }
+    }
+  }
+  g_free (actual);
+  g_free (expected);
+  return ok ? LG_TRUEHD_C4_MAT : LG_TRUEHD_DECODE;
+}
+
 /* The boot script hashes SINK_PLUGIN once and writes LGROUTE_SINK_OK on a match. */
-static gboolean verified_sink (GstElement *sink)
+static gboolean verified_sink (GstElement *sink, gboolean mat_verified)
 {
   GstElementFactory *factory = gst_element_get_factory (sink);
   GstPlugin *plugin;
@@ -312,7 +357,7 @@ static gboolean verified_sink (GstElement *sink)
   if (!plugin)
     return FALSE;
   ok = !g_strcmp0 (gst_plugin_get_filename (plugin), SINK_PLUGIN)
-      && access (LGROUTE_SINK_OK, F_OK) == 0;
+      && (mat_verified || access (LGROUTE_SINK_OK, F_OK) == 0);
   gst_object_unref (plugin);
   return ok;
 }
@@ -821,7 +866,8 @@ static gboolean mat_format_step (LgRoute *route, gboolean due)
       ok = FALSE;
     }
   } else if (playing && route->unmixed && route->stable_windows >= 8) {
-    if (!mat_lease_matches (route)
+    if (lgroute_truehd_profile () != LG_TRUEHD_C4_MAT
+        || !mat_lease_query (route, 'p')
         || lgmat_apply (&route->mat_format, lgroute_control_get_output,
             lgroute_control_set_output)) {
       lgroute_log ("TrueHD MAT output refused or baseline changed");
@@ -1150,7 +1196,8 @@ void lgroute_init (LgRoute *route, GstElement *element)
 }
 
 /* The first verified LG sink under top; count the verified ones, total every audiosink. */
-static GstElement *find_sink (GstObject *top, unsigned *count, unsigned *total)
+static GstElement *find_sink (GstObject *top, unsigned *count, unsigned *total,
+    gboolean mat_verified)
 {
   GstElement *sink = NULL;
   *count = *total = 0;
@@ -1168,7 +1215,7 @@ static GstElement *find_sink (GstObject *top, unsigned *count, unsigned *total)
     }
     GstElement *element = g_value_get_object (&value);
     ++*total;
-    if (verified_sink (element) && !(*count)++)
+    if (verified_sink (element, mat_verified) && !(*count)++)
       sink = gst_object_ref (element);
     g_value_reset (&value);
   }
@@ -1280,6 +1327,10 @@ gboolean lgroute_arm (LgRoute *route)
   g_mutex_unlock (&route_lock);
   if (armed)
     return !route->failed;
+  if (route->truehd_mat && lgroute_truehd_profile () != LG_TRUEHD_C4_MAT) {
+    route->reason = "C4 MAT profile not verified";
+    return FALSE;
+  }
   if (route->truehd_mat && lgroute_mat_unsafe ()) {
     route->mat_restore_failed = TRUE;
     return FALSE;
@@ -1315,7 +1366,7 @@ gboolean lgroute_arm (LgRoute *route)
   gint64 deadline = g_get_monotonic_time () + LGROUTE_SINK_WAIT;
   GstPad *input = gst_element_get_static_pad (route->element, "sink");
   gboolean starting = GST_IS_ELEMENT (top) && GST_STATE_TARGET (top) >= GST_STATE_PAUSED;
-  while (!(sink = find_sink (top, &count, &total)) && !total && starting
+  while (!(sink = find_sink (top, &count, &total, route->truehd_mat)) && !total && starting
       && g_get_monotonic_time () < deadline && !(input && GST_PAD_IS_FLUSHING (input)))
     g_usleep (50 * G_TIME_SPAN_MILLISECOND);
   gst_clear_object (&input);
@@ -1361,6 +1412,15 @@ gboolean lgroute_arm (LgRoute *route)
       route_fail (route, "TrueHD early ES lease unavailable");
       gst_object_unref (pad);
       gst_object_unref (sink);
+      return FALSE;
+    }
+    char preflight = 'p';
+    if (write (route->lease_fd, &preflight, 1) != 1) {
+      close (route->lease_fd);
+      route->lease_fd = -1;
+      gst_object_unref (pad);
+      gst_object_unref (sink);
+      route->reason = "TrueHD MAT kernel ABI not supported";
       return FALSE;
     }
     mat_new_epoch (route);

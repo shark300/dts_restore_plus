@@ -2191,7 +2191,13 @@ gst_truehd_mat_start (GstAudioDecoder * decoder)
   self->synced = FALSE;
   dts->pt_output_ok = TRUE;
   lgroute_init (&dts->hd_route, GST_ELEMENT (dts));
-  dts->hd_route.truehd_mat = g_file_test (LGROUTE_RUN "/c4-mat-auto", G_FILE_TEST_EXISTS);
+  LgTruehdRoute profile = lgroute_truehd_profile ();
+  /* Preserve the C4 decision across STREAM_START even when not authorised. */
+  dts->hd_route.truehd_mat = profile != LG_TRUEHD_UPSTREAM;
+  if (profile == LG_TRUEHD_DECODE) {
+    dts->hd_route.failed = TRUE;
+    dts->hd_route.reason = "C4 MAT profile not verified";
+  }
   if (lgroute_mat_unsafe ()) {
     GST_ELEMENT_ERROR (dts, STREAM, FAILED, ("TrueHD MAT rollback failed"),
         ("Restart refused; reboot required"));

@@ -864,7 +864,8 @@ static int mat_hal_matches(void) {
 
 /* Synchronous query through the already derived write slot. No lease changes,
  * no new file_operations slot or kernel import. Run only in syscall context.
- * q checks ownership; v also checks the C4 MAT signature. */
+ * q checks ownership; p checks the required clock ABI before an output
+ * change; v additionally checks the live C4 MAT signature. */
 struct target_file;
 static long lease_query(struct target_file *file, char command) {
     unsigned long lease = __atomic_load_n(&lease_word, __ATOMIC_ACQUIRE);
@@ -873,6 +874,9 @@ static long lease_query(struct target_file *file, char command) {
         (lease & ~3UL) != (unsigned long)file ||
         (renderer != 1 && renderer != 2))
         return -11;
+    /* Necessary but not sufficient: userspace checks the device fingerprint. */
+    if ((command == 'p' || command == 'v') && layout.clock_takes_channels)
+        return -95;
     if (command == 'v' &&
         (!mat_hal_matches() || !audit(renderer, 0) || !mat_hal_matches()))
         return -11;

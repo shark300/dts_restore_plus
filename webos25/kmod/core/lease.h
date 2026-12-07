@@ -37,7 +37,7 @@ static long lease_write(struct target_file *file, const char *user, unsigned lon
     if (length < 1 || length > 2 || EARC_LEASE_COPY_BYTE(&value, user)) return -22;
     /* Optional target-specific query; it must not acquire or change a lease. */
 #ifdef EARC_LEASE_QUERY
-    if (length == 1 && (value == 'q' || value == 'v'))
+    if (length == 1 && (value == 'q' || value == 'p' || value == 'v'))
         return EARC_LEASE_QUERY(file, value);
 #endif
     if (value < '0' || value > '2') return -22;
