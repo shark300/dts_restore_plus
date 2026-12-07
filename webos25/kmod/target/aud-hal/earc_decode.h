@@ -39,6 +39,19 @@ typedef unsigned int ed_u32;
 typedef unsigned short ed_u16;
 typedef unsigned char ed_u8;
 
+/* LG block-info fields checked by ed_renderer / ed_earc_on.
+ * Channels are checked only on the clock ABI that takes a channel count. */
+#define EARC_RENDERER_BYPASS_OFFSET 76
+#define EARC_RENDERER_PCM_BYPASS_OFFSET 77
+#define EARC_OUTPUT_TYPE_OFFSET 44
+#define EARC_OUTPUT_EARC 3
+#define EARC_OUTPUT_CHANNELS_OFFSET 72
+#define EARC_OUTPUT_RATE_OFFSET 76
+#define EARC_OUTPUT_FLAG_OFFSET 84
+#define EARC_OUTPUT_ENABLED_OFFSET 129
+/* Low three bits of the HAL control word, checked by ed_audio_mode. */
+#define EARC_HAL_AUDIO_MODE_MASK 7u
+
 /* X(name, analysed). Analysed functions need their code and size, the others
  * only their address. mutex_lock and mutex_unlock are exported kernel
  * functions: the decoder needs their addresses to recognise calls to them. */
@@ -750,7 +763,7 @@ static int ed_audio_mode(const struct earc_code *fns, struct earc_layout *out) {
         else if (ed_is_arg(v->a, 0)) masked = &ed_nodes[v->b];
         else continue;
         if (masked->kind != NK_OP || masked->op != OP_ANDI || masked->width != 32 ||
-            masked->c != 0xfffffff8ULL || masked->a != ed_loaded(4, ED_ZERO, f->off))
+            masked->c != (ed_u32)~EARC_HAL_AUDIO_MODE_MASK || masked->a != ed_loaded(4, ED_ZERO, f->off))
             continue;
         if (found && f->off != out->control) other = 1;
         if (!ed_is_const(f->base, &base) || base != out->hal_b) other = 1;
@@ -949,9 +962,10 @@ static int ed_block_info(const struct earc_code *fns) {
 /* The renderer's +76 (bypass pipeline) and +77 (PCM bypass) bytes. */
 static int ed_renderer(const struct earc_code *fns) {
     if (ed_analyse(&fns[EF_renderer_get_pcm_bypass])) return -1;
-    ED_CHECK(ed_loaded(1, ed_raw(0), 77), "renderer_get_pcm_bypass: does not read renderer+77");
+    ED_CHECK(ed_loaded(1, ed_raw(0), EARC_RENDERER_PCM_BYPASS_OFFSET), "renderer_get_pcm_bypass: does not read renderer+77");
     if (ed_analyse(&fns[EF_renderer_get_uid_pcm_bypass_head])) return -1;
-    ED_CHECK(ed_loaded(1, ed_raw(0), 76) && ed_loaded(1, ed_raw(0), 77),
+    ED_CHECK(ed_loaded(1, ed_raw(0), EARC_RENDERER_BYPASS_OFFSET) &&
+             ed_loaded(1, ed_raw(0), EARC_RENDERER_PCM_BYPASS_OFFSET),
              "renderer_get_uid_pcm_bypass_head: does not test renderer+76 and +77");
     return 0;
 }
@@ -964,15 +978,15 @@ static int ed_earc_on(const struct earc_code *fns, const struct earc_layout *lay
     ed_u16 output;
     if (ed_analyse(&fns[EF_output_set_earc_on])) return -1;
     output = ed_raw(0);
-    on = ed_find(FK_STORE, 1, output, 129);
-    ED_CHECK(ed_has_compare(ed_loaded(4, output, 44), 3, -1),
+    on = ed_find(FK_STORE, 1, output, EARC_OUTPUT_ENABLED_OFFSET);
+    ED_CHECK(ed_has_compare(ed_loaded(4, output, EARC_OUTPUT_TYPE_OFFSET), EARC_OUTPUT_EARC, -1),
              "output_set_earc_on: output+44 is not compared with 3");
     ED_CHECK(on && ed_is_low8_arg(on->value, 1), "output_set_earc_on: argument 1 not stored at output+129");
-    ED_CHECK(ed_loaded(4, output, 84) &&
-             ed_any_call_with_arg(fns[EF_aud_clock_update_output].address, 1, ed_loaded(4, output, 76)),
+    ED_CHECK(ed_loaded(4, output, EARC_OUTPUT_FLAG_OFFSET) &&
+             ed_any_call_with_arg(fns[EF_aud_clock_update_output].address, 1, ed_loaded(4, output, EARC_OUTPUT_RATE_OFFSET)),
              "output_set_earc_on: aud_clock_update_output does not get the rate at output+76");
     ED_CHECK(!layout->clock_takes_channels ||
-             ed_any_call_with_arg(fns[EF_aud_clock_update_output].address, 2, ed_loaded(4, output, 72)),
+             ed_any_call_with_arg(fns[EF_aud_clock_update_output].address, 2, ed_loaded(4, output, EARC_OUTPUT_CHANNELS_OFFSET)),
              "output_set_earc_on: aud_clock_update_output does not get the channel count at output+72");
     ED_CHECK(ed_any_call_with_arg(fns[EF_audio_hal_earc_set_on].address, 0, on->value),
              "output_set_earc_on: does not call audio_hal_earc_set_on(on)");

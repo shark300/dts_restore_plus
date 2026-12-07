@@ -87,8 +87,6 @@ static int earc_adec_slot(const struct earc_hdmi_layout *h, ed_u64 index, struct
 #define EARC_HD_ADEC_CODEC  51
 #define EARC_CORE_EVENT_CODEC 5
 #define EARC_CORE_ADEC_CODEC  48
-#define EARC_OUTPUT_EARC    3   /* output type, at output+44 (earc_decode checks it in output_set_earc_on) */
-#define EARC_OUTPUT_TYPE_OFFSET 44
 
 /* An HDMI DTS stream: _set_output(index, descriptor, ...) for decoder 0 or 1 on
  * eARC (mask 0x20) whose ADEC slot is open and started on DTS core (48) or

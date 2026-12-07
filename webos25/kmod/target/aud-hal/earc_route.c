@@ -13,6 +13,7 @@
 #include "earc_decode.h"
 #include "earc_hdmi.h"
 #include "earc_probe.h"
+#include "earc_mat.h"
 
 typedef void *(*block_fn)(const char *, unsigned int);
 
@@ -170,77 +171,20 @@ static int output_clock(u32 *rate, u32 *flag, u32 *channels) {
     return result;
 }
 
-/* Observed C4 MAT signature. These are reference values, not general LG
- * codec enums. The renderer offsets are checked by ed_renderer(); the output
- * block offsets are observations from the C4 audit, not a decoded LG ABI. */
-enum {
-    MAT_RATE = 192000,
-    MAT_CHANNELS = 8,
-    MAT_ACMOD = 2,
-    MAT_OUTPUT_INDEX = 3,
-    MAT_OUTPUT_TYPE = 3,
-    MAT_OUTPUT_CODEC = 4,
-    MAT_SOURCE_PORT = 0x100,
-    MAT_HAL_MODE = 6,
-    MAT_HAL_MODE_MASK = 7,
-    MAT_HAL_CS0 = 0x09000c06,
-    MAT_HAL_CS2 = 0,
-    RENDERER_HEAD_OFFSET = 44,
-    RENDERER_MAIN_OFFSET = 48,
-    RENDERER_SRCBIN_OFFSET = 52,
-    RENDERER_BYPASS_OFFSET = 76,
-    RENDERER_PCM_BYPASS_OFFSET = 77,
-    OUTPUT_TYPE_OFFSET = 44,
-    OUTPUT_CODEC_OFFSET = 68,
-    OUTPUT_CHANNELS_OFFSET = 72,
-    OUTPUT_RATE_OFFSET = 76,
-    OUTPUT_ACMOD_OFFSET = 80,
-    OUTPUT_FLAG_OFFSET = 84,
-    OUTPUT_ENABLED_OFFSET = 129
-};
-
-/* This module uses a standalone target ABI, not Linux kernel headers.
- * Read the observed little-endian fields without alignment assumptions or
- * introducing a new kernel import. */
-static u32 block_read_le32(const u8 *bytes, unsigned int offset) {
-    const u8 *p = bytes + offset;
-    return (u32)p[0] | ((u32)p[1] << 8) |
-        ((u32)p[2] << 16) | ((u32)p[3] << 24);
-}
-
-/* A snapshot of known fields, deliberately not a struct overlay of LG memory. */
-struct output_state {
-    u32 type, codec, channels, rate, acmod, flag;
-    u8 enabled;
-    int edge;
-    void *source;
-    u32 port;
-};
+/* Block-manager lookup index, not the output type or clock-table index. */
+#define EARC_OUTPUT_BLOCK_INDEX 3
 
 static void read_output_state(u8 *bytes, struct output_state *out) {
-    out->type = block_read_le32(bytes, OUTPUT_TYPE_OFFSET);
-    out->codec = block_read_le32(bytes, OUTPUT_CODEC_OFFSET);
-    out->channels = block_read_le32(bytes, OUTPUT_CHANNELS_OFFSET);
-    out->rate = block_read_le32(bytes, OUTPUT_RATE_OFFSET);
-    out->acmod = block_read_le32(bytes, OUTPUT_ACMOD_OFFSET);
-    out->flag = block_read_le32(bytes, OUTPUT_FLAG_OFFSET);
-    out->enabled = bytes[OUTPUT_ENABLED_OFFSET];
+    out->type = block_read_le32(bytes, EARC_OUTPUT_TYPE_OFFSET);
+    out->codec = block_read_le32(bytes, C4_OUTPUT_CODEC_OFFSET);
+    out->channels = block_read_le32(bytes, EARC_OUTPUT_CHANNELS_OFFSET);
+    out->rate = block_read_le32(bytes, EARC_OUTPUT_RATE_OFFSET);
+    out->acmod = block_read_le32(bytes, C4_OUTPUT_ACMOD_OFFSET);
+    out->flag = block_read_le32(bytes, EARC_OUTPUT_FLAG_OFFSET);
+    out->enabled = bytes[EARC_OUTPUT_ENABLED_OFFSET];
     out->source = (void *)0;
     out->port = 0;
     out->edge = output_edge_for(bytes, &out->source, &out->port);
-}
-
-static int mat_output_matches(const struct output_state *out) {
-    return out->type == MAT_OUTPUT_TYPE &&
-        out->codec == MAT_OUTPUT_CODEC &&
-        out->channels == MAT_CHANNELS &&
-        out->rate == MAT_RATE &&
-        out->acmod == MAT_ACMOD &&
-        out->flag == 0 &&
-        out->enabled == 1 &&
-        out->edge == 1 &&
-        out->source &&
-        out->port == MAT_SOURCE_PORT;
 }
 
 /* Read-only state. The heap objects read here are block-infos looked up and
@@ -255,7 +199,7 @@ static int audit(unsigned int lease, int report) {
     int renderer_ok = 0, output_ok = 0;
     /* C4 reference: the 5.4 clock has no channel-count field. */
     int clock_ok = !layout.clock_takes_channels && clock == 0 &&
-        rate == MAT_RATE && flag == 0 && clock_channels == 0;
+        rate == C4_MAT_CLOCK_RATE && flag == 0 && clock_channels == 0;
     if (report) printk("\0016earc_route: HAL mode-select=%u (1 selects mode 7, not 6)\n", WORD(mode_select));
     if (report) printk("\0016earc_route: clock3 ready=%u enabled=%u arc-callback=%d result=%d rate=%u channels=%u flag=%u\n",
            entry[8], entry[9], *(void **)(entry + layout.clock_callback_offset) == CLOCK_CALLBACK, clock, rate,
@@ -264,17 +208,17 @@ static int audit(unsigned int lease, int report) {
     for (index = 0; index < 2; index++) {
         bytes = BM_GET("renderer", index);
         if (bytes) {
-            u8 bypass = bytes[RENDERER_BYPASS_OFFSET];
-            u8 pcm_bypass = bytes[RENDERER_PCM_BYPASS_OFFSET];
+            u8 bypass = bytes[EARC_RENDERER_BYPASS_OFFSET];
+            u8 pcm_bypass = bytes[EARC_RENDERER_PCM_BYPASS_OFFSET];
             if (report) printk("\0016earc_route: renderer%u head=%08x main=%08x srcbin=%08x bypass-pipeline=%u pcm-bypass=%u\n",
-                   index, block_read_le32(bytes, RENDERER_HEAD_OFFSET),
-                   block_read_le32(bytes, RENDERER_MAIN_OFFSET),
-                   block_read_le32(bytes, RENDERER_SRCBIN_OFFSET), bypass, pcm_bypass);
+                   index, block_read_le32(bytes, EARC_RENDERER_HEAD_OFFSET),
+                   block_read_le32(bytes, EARC_RENDERER_MAIN_OFFSET),
+                   block_read_le32(bytes, EARC_RENDERER_SRCBIN_OFFSET), bypass, pcm_bypass);
             if (lease == index + 1)
                 renderer_ok = bypass == 1 && pcm_bypass == 0;
         }
     }
-    bytes = BM_GET("output", MAT_OUTPUT_INDEX);
+    bytes = BM_GET("output", EARC_OUTPUT_BLOCK_INDEX);
     if (bytes) {
         struct output_state out;
         read_output_state(bytes, &out);
@@ -910,12 +854,12 @@ static void input_unmute(unsigned int decoder) {
  * The HAL words are sampled separately from the mutex-protected graph and clock. */
 static int mat_hal_matches(void) {
     return WORD(nonpcm) == 1 &&
-        WORD(rate) == MAT_RATE &&
-        WORD(channel_count) == MAT_CHANNELS &&
-        WORD(acmod) == MAT_ACMOD &&
-        (WORD(control) & MAT_HAL_MODE_MASK) == MAT_HAL_MODE &&
-        WORD(cs0) == MAT_HAL_CS0 &&
-        WORD(cs2) == MAT_HAL_CS2;
+        WORD(rate) == C4_MAT_HAL_RATE &&
+        WORD(channel_count) == C4_MAT_HAL_CHANNELS &&
+        WORD(acmod) == C4_MAT_HAL_ACMOD &&
+        (WORD(control) & EARC_HAL_AUDIO_MODE_MASK) == C4_MAT_HAL_AUDIO_MODE &&
+        WORD(cs0) == C4_MAT_HAL_CS0 &&
+        WORD(cs2) == C4_MAT_HAL_CS2;
 }
 
 /* Synchronous query through the already derived write slot. No lease changes,
@@ -1224,9 +1168,9 @@ int init_module(void) {
     }
     if (mode == 0) print_decoded();
     printk("\0016earc_route: decoded LG layout; renderer0=%px renderer1=%px output3=%px encoder3=%px mixer0=%px\n",
-           BM_GET("renderer", 0), BM_GET("renderer", 1), BM_GET("output", 3), BM_GET("encoder", 3), BM_GET("mixer", 0));
+           BM_GET("renderer", 0), BM_GET("renderer", 1), BM_GET("output", EARC_OUTPUT_BLOCK_INDEX), BM_GET("encoder", 3), BM_GET("mixer", 0));
     printk("\0016earc_route: initial eARC nonpcm=%u rate=%u channels=%u acmod=%u mode=%u CS0=%08x CS2=%08x\n",
-           WORD(nonpcm), WORD(rate), WORD(channel_count), WORD(acmod), WORD(control) & 7, WORD(cs0), WORD(cs2));
+           WORD(nonpcm), WORD(rate), WORD(channel_count), WORD(acmod), WORD(control) & EARC_HAL_AUDIO_MODE_MASK, WORD(cs0), WORD(cs2));
     if (mode == 0) {
         audit(0, 1);
         hdmi_audit();
