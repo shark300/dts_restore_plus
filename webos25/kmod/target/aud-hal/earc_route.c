@@ -170,20 +170,92 @@ static int output_clock(u32 *rate, u32 *flag, u32 *channels) {
     return result;
 }
 
+/* Observed C4 MAT signature. These are reference values, not general LG
+ * codec enums. The renderer offsets are checked by ed_renderer(); the output
+ * block offsets are observations from the C4 audit, not a decoded LG ABI. */
+enum {
+    MAT_RATE = 192000,
+    MAT_CHANNELS = 8,
+    MAT_ACMOD = 2,
+    MAT_OUTPUT_INDEX = 3,
+    MAT_OUTPUT_TYPE = 3,
+    MAT_OUTPUT_CODEC = 4,
+    MAT_SOURCE_PORT = 0x100,
+    MAT_HAL_MODE = 6,
+    MAT_HAL_MODE_MASK = 7,
+    MAT_HAL_CS0 = 0x09000c06,
+    MAT_HAL_CS2 = 0,
+    RENDERER_HEAD_OFFSET = 44,
+    RENDERER_MAIN_OFFSET = 48,
+    RENDERER_SRCBIN_OFFSET = 52,
+    RENDERER_BYPASS_OFFSET = 76,
+    RENDERER_PCM_BYPASS_OFFSET = 77,
+    OUTPUT_TYPE_OFFSET = 44,
+    OUTPUT_CODEC_OFFSET = 68,
+    OUTPUT_CHANNELS_OFFSET = 72,
+    OUTPUT_RATE_OFFSET = 76,
+    OUTPUT_ACMOD_OFFSET = 80,
+    OUTPUT_FLAG_OFFSET = 84,
+    OUTPUT_ENABLED_OFFSET = 129
+};
+
+/* This module uses a standalone target ABI, not Linux kernel headers.
+ * Read the observed little-endian fields without alignment assumptions or
+ * introducing a new kernel import. */
+static u32 block_read_le32(const u8 *bytes, unsigned int offset) {
+    const u8 *p = bytes + offset;
+    return (u32)p[0] | ((u32)p[1] << 8) |
+        ((u32)p[2] << 16) | ((u32)p[3] << 24);
+}
+
+/* A snapshot of known fields, deliberately not a struct overlay of LG memory. */
+struct output_state {
+    u32 type, codec, channels, rate, acmod, flag;
+    u8 enabled;
+    int edge;
+    void *source;
+    u32 port;
+};
+
+static void read_output_state(u8 *bytes, struct output_state *out) {
+    out->type = block_read_le32(bytes, OUTPUT_TYPE_OFFSET);
+    out->codec = block_read_le32(bytes, OUTPUT_CODEC_OFFSET);
+    out->channels = block_read_le32(bytes, OUTPUT_CHANNELS_OFFSET);
+    out->rate = block_read_le32(bytes, OUTPUT_RATE_OFFSET);
+    out->acmod = block_read_le32(bytes, OUTPUT_ACMOD_OFFSET);
+    out->flag = block_read_le32(bytes, OUTPUT_FLAG_OFFSET);
+    out->enabled = bytes[OUTPUT_ENABLED_OFFSET];
+    out->source = (void *)0;
+    out->port = 0;
+    out->edge = output_edge_for(bytes, &out->source, &out->port);
+}
+
+static int mat_output_matches(const struct output_state *out) {
+    return out->type == MAT_OUTPUT_TYPE &&
+        out->codec == MAT_OUTPUT_CODEC &&
+        out->channels == MAT_CHANNELS &&
+        out->rate == MAT_RATE &&
+        out->acmod == MAT_ACMOD &&
+        out->flag == 0 &&
+        out->enabled == 1 &&
+        out->edge == 1 &&
+        out->source &&
+        out->port == MAT_SOURCE_PORT;
+}
+
 /* Read-only state. The heap objects read here are block-infos looked up and
  * read under the block-manager mutex, which bm_destroy_block holds while it
  * frees them, and the clock object read by output_clock under its entry
  * mutex. Nothing is written. */
 static int audit(unsigned int lease) {
     u8 *entry = (u8 *)layout.clock_entry3, *bytes;
-    void *source = (void *)0;
-    u32 rate = 0, flag = 0, port = 0, clock_channels = 0;
+    u32 rate = 0, flag = 0, clock_channels = 0;
     unsigned int index;
-    int clock = output_clock(&rate, &flag, &clock_channels), edge;
+    int clock = output_clock(&rate, &flag, &clock_channels);
     int renderer_ok = 0, output_ok = 0;
     /* C4 reference: the 5.4 clock has no channel-count field. */
     int clock_ok = !layout.clock_takes_channels && clock == 0 &&
-        rate == 192000 && flag == 0 && clock_channels == 0;
+        rate == MAT_RATE && flag == 0 && clock_channels == 0;
     printk("\0016earc_route: HAL mode-select=%u (1 selects mode 7, not 6)\n", WORD(mode_select));
     printk("\0016earc_route: clock3 ready=%u enabled=%u arc-callback=%d result=%d rate=%u channels=%u flag=%u\n",
            entry[8], entry[9], *(void **)(entry + layout.clock_callback_offset) == CLOCK_CALLBACK, clock, rate,
@@ -192,22 +264,24 @@ static int audit(unsigned int lease) {
     for (index = 0; index < 2; index++) {
         bytes = BM_GET("renderer", index);
         if (bytes) {
+            u8 bypass = bytes[RENDERER_BYPASS_OFFSET];
+            u8 pcm_bypass = bytes[RENDERER_PCM_BYPASS_OFFSET];
             printk("\0016earc_route: renderer%u head=%08x main=%08x srcbin=%08x bypass-pipeline=%u pcm-bypass=%u\n",
-                   index, *(u32 *)(bytes + 44), *(u32 *)(bytes + 48), *(u32 *)(bytes + 52), bytes[76], bytes[77]);
+                   index, block_read_le32(bytes, RENDERER_HEAD_OFFSET),
+                   block_read_le32(bytes, RENDERER_MAIN_OFFSET),
+                   block_read_le32(bytes, RENDERER_SRCBIN_OFFSET), bypass, pcm_bypass);
             if (lease == index + 1)
-                renderer_ok = bytes[76] == 1 && bytes[77] == 0;
+                renderer_ok = bypass == 1 && pcm_bypass == 0;
         }
     }
-    bytes = BM_GET("output", 3);
+    bytes = BM_GET("output", MAT_OUTPUT_INDEX);
     if (bytes) {
-        edge = output_edge_for(bytes, &source, &port);
-        output_ok = *(u32 *)(bytes + 44) == 3 && *(u32 *)(bytes + 68) == 4 &&
-            *(u32 *)(bytes + 72) == 8 && *(u32 *)(bytes + 76) == 192000 &&
-            *(u32 *)(bytes + 80) == 2 && *(u32 *)(bytes + 84) == 0 &&
-            bytes[129] == 1 && edge == 1 && source && port == 0x100;
+        struct output_state out;
+        read_output_state(bytes, &out);
+        output_ok = mat_output_matches(&out);
         printk("\0016earc_route: output3 type=%u codec=%u channels=%u rate=%u acmod=%u flag=%u on=%u edge=%d source=%px port=%x\n",
-               *(u32 *)(bytes + 44), *(u32 *)(bytes + 68), *(u32 *)(bytes + 72), *(u32 *)(bytes + 76),
-               *(u32 *)(bytes + 80), *(u32 *)(bytes + 84), bytes[129], edge, source, port);
+               out.type, out.codec, out.channels, out.rate, out.acmod, out.flag,
+               out.enabled, out.edge, out.source, out.port);
     }
     mutex_unlock(BM_MUTEX);
     return clock_ok && renderer_ok && output_ok;
@@ -835,9 +909,13 @@ static void input_unmute(unsigned int decoder) {
 /* Reuse the load-time audit in process context, never in a probe handler.
  * The HAL words are sampled separately from the mutex-protected graph and clock. */
 static int mat_hal_matches(void) {
-    return WORD(nonpcm) == 1 && WORD(rate) == 192000 &&
-        WORD(channel_count) == 8 && WORD(acmod) == 2 && (WORD(control) & 7) == 6 &&
-        WORD(cs0) == 0x09000c06 && WORD(cs2) == 0;
+    return WORD(nonpcm) == 1 &&
+        WORD(rate) == MAT_RATE &&
+        WORD(channel_count) == MAT_CHANNELS &&
+        WORD(acmod) == MAT_ACMOD &&
+        (WORD(control) & MAT_HAL_MODE_MASK) == MAT_HAL_MODE &&
+        WORD(cs0) == MAT_HAL_CS0 &&
+        WORD(cs2) == MAT_HAL_CS2;
 }
 
 static void live_audit(void) {
