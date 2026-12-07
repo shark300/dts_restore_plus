@@ -124,6 +124,12 @@ typedef struct {
  * session, resource), and the lazy worker. Never held across a GStreamer or luna call. */
 static GMutex route_lock;
 static gint mat_epoch_counter;
+static gint mat_unsafe;
+
+gboolean lgroute_mat_unsafe (void)
+{
+  return g_atomic_int_get (&mat_unsafe) != 0;
+}
 /* The transport of the last configured carrier: a sink still holding carrier caps keeps it. */
 static gboolean carrier_native;
 static GThreadPool *worker_pool;
@@ -681,8 +687,10 @@ static GstPadProbeReturn event_probe (GstPad *pad, GstPadProbeInfo *info, gpoint
       GST_EVENT_TYPE_NAME (event), route->configured, route->unmixed);
   if (route->truehd_mat && (GST_EVENT_TYPE (event) == GST_EVENT_FLUSH_START
       || GST_EVENT_TYPE (event) == GST_EVENT_FLUSH_STOP
-      || GST_EVENT_TYPE (event) == GST_EVENT_STREAM_START))
+      || GST_EVENT_TYPE (event) == GST_EVENT_STREAM_START)) {
     mat_new_epoch (route);
+    route->mat_silent_since = 0;
+  }
   if (GST_EVENT_TYPE (event) == GST_EVENT_STREAM_START) {
     const gchar *id = NULL;
     gst_event_parse_stream_start (event, &id);
@@ -989,6 +997,8 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
     }
   }
   gint64 now = g_get_monotonic_time ();
+  if (route->truehd_mat && now - route->last_push > 500 * G_TIME_SPAN_MILLISECOND)
+    route->mat_silent_since = 0;
   gboolean due = now >= route->next_check, was_unmixed = route->unmixed;
   /* Read on every buffer: LG can switch eARC back to mixed at any time, and a mixed
    * eARC plays the carrier as noise. It is one cheap ALSA ioctl read. */
@@ -1099,7 +1109,7 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
        !mat_lease_matches (route) ||
        lgmat_check (&route->mat_format, lgroute_control_get_output)))
     lost = TRUE;
-  gboolean audited = !automatic;
+  gboolean audited = FALSE;
   if (automatic && bypass && route->mat_format.owned && route->sink
       && !route->failed && mat_lease_matches (route)
       && !lgmat_check (&route->mat_format, lgroute_control_get_output))
@@ -1124,9 +1134,19 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
       route->mat_live = TRUE;
     }
   }
+  /* Bound silence while playing, including a missing staged buffer or
+   * a permanently unavailable audit. Pauses do not consume this budget. */
+  if (release || !playing || !route->mat_silent_since
+      || now - route->last_push > 500 * G_TIME_SPAN_MILLISECOND)
+    route->mat_silent_since = playing && !release ? now : 0;
+  if (playing && !release && route->mat_silent_since &&
+      now - route->mat_silent_since >= 10 * G_TIME_SPAN_SECOND)
+    lost = TRUE;
+  if (!enabled)
+    lost = TRUE;
   g_mutex_unlock (&route_lock);
   if (lost) {
-    route_fail (route, "TrueHD live MAT route lost");
+    route_fail (route, "TrueHD MAT validation or payload deadline failed");
     return GST_PAD_PROBE_DROP;
   }
   if (release)
@@ -1304,6 +1324,10 @@ gboolean lgroute_arm (LgRoute *route)
   g_mutex_unlock (&route_lock);
   if (armed)
     return !route->failed;
+  if (route->truehd_mat && lgroute_mat_unsafe ()) {
+    route->mat_restore_failed = TRUE;
+    return FALSE;
+  }
   if (route->failed) {
     lgroute_log ("not armed: gave up earlier on this track (%s)", route->reason ? route->reason : "?");
     return FALSE;
@@ -1436,13 +1460,16 @@ void lgroute_disarm (LgRoute *route)
     route->mat_live = FALSE;
     mat_new_epoch (route);
     route->mat_request = route->mat_good = 0;
-    route->mat_requested_at = route->mat_verified_at = 0;
+    route->mat_requested_at = route->mat_verified_at = route->mat_silent_since = 0;
 #ifdef LGROUTE_CONTROL_OUTPUT
     if (route->mat_format.owned) {
       int result = lgmat_restore (&route->mat_format, lgroute_control_get_output,
           lgroute_control_set_output);
-      if (result != 0)
+      if (result != 0) {
         route->mat_restore_failed = TRUE;
+        g_atomic_int_set (&mat_unsafe, 1);
+        route->failed = TRUE;
+      }
       lgroute_log ("TrueHD MAT rollback: %d", result);
     }
     memset (&route->mat_format, 0, sizeof route->mat_format);

@@ -31,7 +31,7 @@ typedef struct {
   gboolean mat_live;
   guint mat_request, mat_good;
   gint mat_audit_epoch;
-  gint64 mat_requested_at, mat_verified_at;
+  gint64 mat_requested_at, mat_verified_at, mat_silent_since;
 
   const gchar *reason;
   gchar unavailable[LGROUTE_WHY + 32];   /* reason, when eARC became unavailable */
@@ -46,6 +46,7 @@ gboolean lgroute_arm (LgRoute *route);
 void lgroute_disarm (LgRoute *route);
 GstCaps *lgroute_carrier_caps (void);
 gboolean lgroute_mat_stage (LgRoute *route, GstBuffer *buffer);
+gboolean lgroute_mat_unsafe (void);
 /* One line in the tester-visible route log. */
 void lgroute_log (const gchar *format, ...) G_GNUC_PRINTF (1, 2);
 #endif
