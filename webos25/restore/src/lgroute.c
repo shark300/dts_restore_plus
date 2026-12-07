@@ -689,7 +689,7 @@ static GstPadProbeReturn event_probe (GstPad *pad, GstPadProbeInfo *info, gpoint
       || GST_EVENT_TYPE (event) == GST_EVENT_FLUSH_STOP
       || GST_EVENT_TYPE (event) == GST_EVENT_STREAM_START)) {
     mat_new_epoch (route);
-    route->mat_silent_since = 0;
+    route->mat_blocked_since = 0;
   }
   if (GST_EVENT_TYPE (event) == GST_EVENT_STREAM_START) {
     const gchar *id = NULL;
@@ -998,7 +998,7 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
   }
   gint64 now = g_get_monotonic_time ();
   if (route->truehd_mat && now - route->last_push > 500 * G_TIME_SPAN_MILLISECOND)
-    route->mat_silent_since = 0;
+    route->mat_blocked_since = 0;
   gboolean due = now >= route->next_check, was_unmixed = route->unmixed;
   /* Read on every buffer: LG can switch eARC back to mixed at any time, and a mixed
    * eARC plays the carrier as noise. It is one cheap ALSA ioctl read. */
@@ -1134,13 +1134,13 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
       route->mat_live = TRUE;
     }
   }
-  /* Bound silence while playing, including a missing staged buffer or
-   * a permanently unavailable audit. Pauses do not consume this budget. */
-  if (release || !playing || !route->mat_silent_since
-      || now - route->last_push > 500 * G_TIME_SPAN_MILLISECOND)
-    route->mat_silent_since = playing && !release ? now : 0;
-  if (playing && !release && route->mat_silent_since &&
-      now - route->mat_silent_since >= 10 * G_TIME_SPAN_SECOND)
+  /* Bound blocked payload while playing, not encoded acoustic silence.
+   * A missing stage or unavailable audit consumes this budget. Pauses do not. */
+  /* A long push gap was already handled before carrier_slow updated last_push. */
+  if (release || !playing || !route->mat_blocked_since)
+    route->mat_blocked_since = playing && !release ? now : 0;
+  if (playing && !release && route->mat_blocked_since &&
+      now - route->mat_blocked_since >= 10 * G_TIME_SPAN_SECOND)
     lost = TRUE;
   if (!enabled)
     lost = TRUE;
@@ -1460,7 +1460,7 @@ void lgroute_disarm (LgRoute *route)
     route->mat_live = FALSE;
     mat_new_epoch (route);
     route->mat_request = route->mat_good = 0;
-    route->mat_requested_at = route->mat_verified_at = route->mat_silent_since = 0;
+    route->mat_requested_at = route->mat_verified_at = route->mat_blocked_since = 0;
 #ifdef LGROUTE_CONTROL_OUTPUT
     if (route->mat_format.owned) {
       int result = lgmat_restore (&route->mat_format, lgroute_control_get_output,
