@@ -40,6 +40,7 @@ mkdir -p "$OUT"
 # cannot read a context-less build from stdin (`docker build -`).
 CTX="$(mktemp -d)"
 trap 'rmdir "$CTX"' EXIT
+if [ "${REUSE_BUILD_IMAGE:-0}" != 1 ]; then
 docker build -t dts25-dtsdec-build -f - "$CTX" <<'DOCKERFILE_EOF'
 FROM debian:12-slim
 ENV DEBIAN_FRONTEND=noninteractive
@@ -60,9 +61,9 @@ RUN SNAPSHOT=20250601T000000Z \
  && printf 'Package: *\nPin: origin "snapshot.debian.org"\nPin-Priority: 1001\n' \
       > /etc/apt/preferences.d/snapshot \
  && dpkg --add-architecture armel \
- && apt-get update -qq \
- && apt-get -y -qq --allow-downgrades dist-upgrade \
- && apt-get install -y -qq --no-install-recommends \
+ && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=120 update -qq \
+ && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=120 -y -qq --allow-downgrades dist-upgrade \
+ && apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=120 install -y -qq --no-install-recommends \
       gcc-arm-linux-gnueabi pkg-config git ca-certificates make \
       libgstreamer1.0-dev:armel \
       libgstreamer-plugins-base1.0-dev:armel \
@@ -88,6 +89,9 @@ RUN git clone -q --depth 1 -b n4.4.4 https://git.ffmpeg.org/ffmpeg.git /tmp/ffmp
  && make -j"$(nproc)" install >/dev/null \
  && rm -rf /tmp/ffmpeg
 DOCKERFILE_EOF
+else
+  docker image inspect dts25-dtsdec-build >/dev/null
+fi
 
 docker run --rm -i \
   -v "$HERE/src":/work:ro \
@@ -110,7 +114,7 @@ docker run --rm -i \
     #   libavcodec.a libavutil.a + --exclude-libs,ALL : the static decoder,
     #        with none of its symbols exported (see the header comment).
     arm-linux-gnueabi-gcc -shared -fPIC -O2 -Wall -o /out/libgstdtsdec.so gstdtsdec.c lgroute.c lgroute-control.c \
-      -I/tmp/ffdca/include \
+      -DLGROUTE_CONTROL_OUTPUT -I/tmp/ffdca/include \
       -DVERSION='"1.22.0-webosdts"' \
       -DPACKAGE='"gst-plugins-bad"' \
       -DGST_PACKAGE_NAME='"WebOS DTS restore"' \
