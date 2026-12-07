@@ -2161,7 +2161,8 @@ gst_dtsdec_get_property (GObject * object, guint prop_id, GValue * value,
 typedef struct {
   GstDtsDec parent;
   gint pending;
-  gboolean synced;
+  gboolean synced, terminal_failure;
+  guint diagnostic_packets;
 } GstTruehdMat;
 typedef struct { GstDtsDecClass parent; } GstTruehdMatClass;
 G_DEFINE_TYPE (GstTruehdMat, gst_truehd_mat, GST_TYPE_DTSDEC)
@@ -2173,6 +2174,8 @@ gst_truehd_mat_start (GstAudioDecoder * decoder)
   GstDtsDec *dts = GST_DTSDEC (decoder);
   self->pending = 0;
   self->synced = FALSE;
+  self->terminal_failure = FALSE;
+  self->diagnostic_packets = 0;
   dts->pt_output_ok = TRUE;
   lgroute_init (&dts->hd_route, GST_ELEMENT (dts));
   return TRUE;
@@ -2216,23 +2219,20 @@ gst_truehd_mat_parse (GstAudioDecoder * decoder, GstAdapter * adapter,
   return available >= (gsize) *length ? GST_FLOW_OK : GST_FLOW_EOS;
 }
 
-/* Closes HD and asks adecswitch for avdec_truehd; this frame is finished empty. */
+/* Diagnostic TrueHD-only path: fail closed, never request PCM fallback. */
 static GstFlowReturn
 gst_truehd_mat_fallback (GstAudioDecoder * decoder)
 {
   GstTruehdMat *self = (GstTruehdMat *) decoder;
   GstDtsDec *dts = GST_DTSDEC (decoder);
-  gint result;
-
-  lgroute_log ("truehd: decoding instead (%s)",
-      dts->hd_route.reason ? dts->hd_route.reason : "HD route not armed");
-  gst_dtsdec_hd_close (dts);
-  gst_element_post_message (GST_ELEMENT (dts),
-      gst_message_new_element (GST_OBJECT (dts),
-          gst_structure_new_empty ("truehdmat-fallback")));
-  result = self->pending + 1;
-  self->pending = 0;
-  return gst_audio_decoder_finish_frame (decoder, NULL, result);
+  if (!self->terminal_failure) {
+    self->terminal_failure = TRUE;
+    const gchar *reason = dts->hd_route.reason ? dts->hd_route.reason : "HD route not armed";
+    lgroute_log ("V9 TrueHD terminal failure: %s", reason);
+    GST_ELEMENT_ERROR (dts, STREAM, FAILED, ("TrueHD diagnostic route failed"), ("%s", reason));
+    gst_dtsdec_hd_close (dts);
+  }
+  return GST_FLOW_ERROR;
 }
 
 static GstFlowReturn
@@ -2246,6 +2246,8 @@ gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
   gint size, result;
   GstBuffer *output;
 
+  if (self->terminal_failure)
+    return GST_FLOW_ERROR;
   if (!input) {
     if (self->pending) {
       result = self->pending;
@@ -2302,6 +2304,15 @@ gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
   if (!dts->pt_output_ok)
     gst_buffer_memset (output, 0, 0, size);
   gst_dtsdec_hd_lead (dts, output);
+  /* V4 diagnostic: zero at the producer, even before sink probes. */
+  if (gst_buffer_memset (output, 0, 0, size) != (gsize) size) {
+    gst_buffer_unref (output);
+    return GST_FLOW_ERROR;
+  }
+  if (self->diagnostic_packets++ < 12)
+    lgroute_log ("V9 MAT producer: bytes=%d frames=%d input-pts=%" G_GUINT64_FORMAT
+        " input-duration=%" G_GUINT64_FORMAT, size, self->pending,
+        GST_BUFFER_PTS (input), GST_BUFFER_DURATION (input));
   result = self->pending;
   self->pending = 0;
   return gst_audio_decoder_finish_frame (decoder, output, result);
@@ -2366,9 +2377,7 @@ dtsdec_element_init (GstPlugin * plugin)
    * warns "not compiled with thread support" on every avcodec_open2(). */
   av_log_set_level (AV_LOG_ERROR);
 
-  return gst_element_register (plugin, "dtsdec", GST_RANK_PRIMARY,
-      GST_TYPE_DTSDEC)
-      && gst_element_register (plugin, "truehdmat", GST_RANK_NONE,
+  return gst_element_register (plugin, "truehdmat", GST_RANK_NONE,
         gst_truehd_mat_get_type ());
 }
 
