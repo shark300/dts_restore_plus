@@ -35,6 +35,8 @@ GST_DEBUG_CATEGORY_STATIC (lgroute_debug);
 #define GST_CAT_DEFAULT (lgroute_debug)
 /* LG's debug config never routes our category to legacy-log, so testers only see this file. */
 #define ROUTE_LOG LGROUTE_RUN "/lgroute.log"
+#define MAT_ENABLE LGROUTE_RUN "/c4-mat-enable"
+#define MAT_BYTES 61440
 /* The carrier's bytes per second: 192 kHz, 8 channels, 16 bit. */
 #define CARRIER_BYTES_PER_SECOND (192000 * 8 * 2)
 #define PACE_WINDOW (GST_SECOND / 4)
@@ -122,6 +124,7 @@ typedef struct {
 /* Guards the LgRoute fields that name what is armed (sink, sinkpad, probe ids,
  * session, resource), and the lazy worker. Never held across a GStreamer or luna call. */
 static GMutex route_lock;
+static gint mat_epoch_counter;
 /* The transport of the last configured carrier: a sink still holding carrier caps keeps it. */
 static gboolean carrier_native;
 static GThreadPool *worker_pool;
@@ -434,6 +437,62 @@ static GstPadProbeReturn silence (GstPadProbeInfo *info)
   return GST_PAD_PROBE_OK;
 }
 
+/* The carrier itself is always zero until the final renderer probe. If an
+ * intermediate element copies the buffer and loses its qdata, fail silent.
+ * No original payload can leak when the route is disarmed or replaced. */
+typedef struct {
+  GBytes *bytes;
+  gint epoch;
+} LgMatStaged;
+
+static GQuark mat_quark (void)
+{
+  return g_quark_from_static_string ("lgroute-c4-mat-staged");
+}
+
+static void mat_staged_free (gpointer data)
+{
+  LgMatStaged *staged = data;
+  g_bytes_unref (staged->bytes);
+  g_free (staged);
+}
+
+static void mat_new_epoch (LgRoute *route)
+{
+  g_atomic_int_set (&route->mat_epoch, g_atomic_int_add (&mat_epoch_counter, 1) + 1);
+}
+
+/* FFmpeg spdif muxer, big-endian IEC 61937 TrueHD (data type 0x16). */
+static gboolean mat_burst (const guint8 *data, gsize size)
+{
+  return size == MAT_BYTES && GST_READ_UINT32_BE (data) == 0xf8724e1f
+      && (GST_READ_UINT16_BE (data + 4) & 0x1f) == 0x16;
+}
+
+gboolean lgroute_mat_stage (LgRoute *route, GstBuffer *buffer)
+{
+  GstMapInfo map;
+  gsize size = gst_buffer_get_size (buffer);
+  if (size != MAT_BYTES)
+    return FALSE;
+  if (!access (MAT_ENABLE, F_OK)) {
+    gint epoch = g_atomic_int_get (&route->mat_epoch);
+    if (!gst_buffer_map (buffer, &map, GST_MAP_READ))
+      return FALSE;
+    if (!mat_burst (map.data, map.size)) {
+      gst_buffer_unmap (buffer, &map);
+      return FALSE;
+    }
+    LgMatStaged *staged = g_new (LgMatStaged, 1);
+    staged->bytes = g_bytes_new (map.data, map.size);
+    staged->epoch = epoch;
+    gst_buffer_unmap (buffer, &map);
+    gst_mini_object_set_qdata (GST_MINI_OBJECT (buffer), mat_quark (),
+        staged, mat_staged_free);
+  }
+  return gst_buffer_memset (buffer, 0, 0, size) == size;
+}
+
 /* The [ARC] section of LG's sound-output status, or NULL. */
 static gchar *arc_status (void)
 {
@@ -630,6 +689,10 @@ static GstPadProbeReturn event_probe (GstPad *pad, GstPadProbeInfo *info, gpoint
   GstEvent *event = GST_PAD_PROBE_INFO_EVENT (info);
   GST_LOG_OBJECT (route->element, "lgroute: event %s (configured=%d unmixed=%d)",
       GST_EVENT_TYPE_NAME (event), route->configured, route->unmixed);
+  if (GST_EVENT_TYPE (event) == GST_EVENT_FLUSH_START
+      || GST_EVENT_TYPE (event) == GST_EVENT_FLUSH_STOP
+      || GST_EVENT_TYPE (event) == GST_EVENT_STREAM_START)
+    mat_new_epoch (route);
   if (GST_EVENT_TYPE (event) == GST_EVENT_STREAM_START) {
     const gchar *id = NULL;
     gst_event_parse_stream_start (event, &id);
@@ -753,7 +816,12 @@ static gboolean mat_format_step (LgRoute *route, gboolean due)
 static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpointer data)
 {
   LgRoute *route = data;
-  (void) pad;
+  /* Keep a reference to the staged bytes before make_writable can copy the
+   * carrier and discard qdata. A missing or obsolete stage cannot be played. */
+  LgMatStaged *stage = gst_mini_object_get_qdata (
+      GST_MINI_OBJECT (GST_PAD_PROBE_INFO_BUFFER (info)), mat_quark ());
+  g_autoptr(GBytes) payload = stage ? g_bytes_ref (stage->bytes) : NULL;
+  gint epoch = stage ? stage->epoch : 0;
   if (route->failed)
     return GST_PAD_PROBE_DROP;
   if (route->configured && !route->restart_pending && !converter_present (route)
@@ -996,7 +1064,47 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
   /* Mixed eARC would play the carrier as noise, and so does a carrier LG plays
    * at the wrong speed (a tester heard seconds of it before the third slow
    * window): send silence until LG unmixes and the pace is back. */
-  /* Diagnostic build: never release a real MAT payload to the renderer. */
+#ifdef LGROUTE_CONTROL_OUTPUT
+  /* Opt in only after the V10 HDMI/native HAL audit has been compared.
+   * Recheck the live route at the last possible userspace boundary. The
+   * upstream ALSA and graph reads are not an atomic hardware transaction. */
+  gboolean playing = sink_playing (route);
+  gboolean enabled = !access (MAT_ENABLE, F_OK);
+  gboolean bypass = enabled && playing && route->stable_windows >= 8
+      && route->unmixed && lg_bypassing () == 1;
+  gboolean release = FALSE, lost = FALSE;
+  g_mutex_lock (&route_lock);
+  if (enabled && playing && route->mat_live &&
+      (!route->sink || route->failed || !route->unmixed ||
+       !mat_lease_matches (route) ||
+       lgmat_check (&route->mat_format, lgroute_control_get_output)))
+    lost = TRUE;
+  if (bypass && payload && route->sink && route->native_es && route->own
+      && route->configured && !route->failed && route->mat_format.owned
+      && epoch == g_atomic_int_get (&route->mat_epoch)
+      && mat_lease_matches (route)
+      && !lgmat_check (&route->mat_format, lgroute_control_get_output)) {
+    gsize size;
+    const guint8 *data = g_bytes_get_data (payload, &size);
+    GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER (info);
+    /* Native ES handling above has already made this buffer writable. */
+    if (mat_burst (data, size) && gst_buffer_is_writable (buffer)
+        && gst_buffer_get_size (buffer) == size
+        && gst_buffer_fill (buffer, 0, data, size) == size) {
+      release = TRUE;
+      if (!route->mat_live)
+        lgroute_log ("V11 MAT payload enabled on %s", route->resource);
+      route->mat_live = TRUE;
+    }
+  }
+  g_mutex_unlock (&route_lock);
+  if (lost) {
+    route_fail (route, "V11 live MAT route lost");
+    return GST_PAD_PROBE_DROP;
+  }
+  if (release)
+    return GST_PAD_PROBE_OK;
+#endif
   return silence (info);
 }
 
@@ -1036,6 +1144,7 @@ void lgroute_init (LgRoute *route, GstElement *element)
   route->element = element;
   route->lease_fd = -1;
   route->native_es = FALSE;
+  mat_new_epoch (route);
 }
 
 /* The first verified LG sink under top; count the verified ones, total every audiosink. */
@@ -1276,6 +1385,8 @@ void lgroute_disarm (LgRoute *route)
   route->first = route->feeding = route->configured = route->unmixed = FALSE;
   route->restart_pending = route->waiting = route->draining = route->in_mixer = route->rerouted = FALSE;
   route->restarts = 0;
+  route->mat_live = FALSE;
+  mat_new_epoch (route);
 #ifdef LGROUTE_CONTROL_OUTPUT
   if (route->mat_format.owned) {
     int result = lgmat_restore (&route->mat_format, lgroute_control_get_output,

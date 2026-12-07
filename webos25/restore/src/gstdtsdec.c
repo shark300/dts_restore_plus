@@ -2219,7 +2219,7 @@ gst_truehd_mat_parse (GstAudioDecoder * decoder, GstAdapter * adapter,
   return available >= (gsize) *length ? GST_FLOW_OK : GST_FLOW_EOS;
 }
 
-/* Diagnostic TrueHD-only path: fail closed, never request PCM fallback. */
+/* TrueHD-only path: fail closed, never request PCM fallback. */
 static GstFlowReturn
 gst_truehd_mat_fallback (GstAudioDecoder * decoder)
 {
@@ -2303,14 +2303,12 @@ gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
   }
   output = gst_buffer_new_wrapped_full (0, data, size, 0, size, data, av_free);
   dts->pt_output_ok = dts->pt_output_ok && gst_dtsdec_passthrough_allowed (dts);
-  if (!dts->pt_output_ok)
-    gst_buffer_memset (output, 0, 0, size);
-  gst_dtsdec_hd_lead (dts, output);
-  /* V4 diagnostic: zero at the producer, even before sink probes. */
-  if (gst_buffer_memset (output, 0, 0, size) != (gsize) size) {
+  if (!dts->pt_output_ok || !lgroute_mat_stage (&dts->hd_route, output)) {
     gst_buffer_unref (output);
-    return GST_FLOW_ERROR;
+    dts->hd_route.reason = "TrueHD MAT staging or receiver policy failed";
+    return gst_truehd_mat_fallback (decoder);
   }
+  GST_BUFFER_FLAG_SET (output, LGAO_BUFFER_FLAG_ES);
   if (self->diagnostic_packets++ < 12)
     lgroute_log ("V9 MAT producer: bytes=%d frames=%d input-pts=%" G_GUINT64_FORMAT
         " input-duration=%" G_GUINT64_FORMAT, size, self->pending,

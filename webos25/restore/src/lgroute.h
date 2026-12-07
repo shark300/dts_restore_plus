@@ -25,6 +25,8 @@ typedef struct {
   guint slow_windows;
   guint stable_windows;
   LgMatFormat mat_format;
+  gint mat_epoch;
+  gboolean mat_live;
   const gchar *reason;
   gchar unavailable[LGROUTE_WHY + 32];   /* reason, when eARC became unavailable */
   gchar resource[16], stream_id[128], converter[9];
@@ -37,6 +39,8 @@ void lgroute_init (LgRoute *route, GstElement *element);
 gboolean lgroute_arm (LgRoute *route);
 void lgroute_disarm (LgRoute *route);
 GstCaps *lgroute_carrier_caps (void);
+/* Stage original MAT bytes out of band; the actual carrier stays zero. */
+gboolean lgroute_mat_stage (LgRoute *route, GstBuffer *buffer);
 /* One line in the tester-visible route log. */
 void lgroute_log (const gchar *format, ...) G_GNUC_PRINTF (1, 2);
 #endif
