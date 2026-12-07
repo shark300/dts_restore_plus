@@ -37,6 +37,8 @@ GST_DEBUG_CATEGORY_STATIC (lgroute_debug);
 #define ROUTE_LOG LGROUTE_RUN "/lgroute.log"
 #define MAT_ENABLE LGROUTE_RUN "/c4-mat-enable"
 #define MAT_BYTES 61440
+#define MAT_AUTO LGROUTE_RUN "/c4-mat-auto"
+#define MAT_SYS "/sys/module/earc_route/parameters/"
 /* The carrier's bytes per second: 192 kHz, 8 channels, 16 bit. */
 #define CARRIER_BYTES_PER_SECOND (192000 * 8 * 2)
 #define PACE_WINDOW (GST_SECOND / 4)
@@ -475,7 +477,7 @@ gboolean lgroute_mat_stage (LgRoute *route, GstBuffer *buffer)
   gsize size = gst_buffer_get_size (buffer);
   if (size != MAT_BYTES)
     return FALSE;
-  if (!access (MAT_ENABLE, F_OK)) {
+  if (!access (MAT_ENABLE, F_OK) || !access (MAT_AUTO, F_OK)) {
     gint epoch = g_atomic_int_get (&route->mat_epoch);
     if (!gst_buffer_map (buffer, &map, GST_MAP_READ))
       return FALSE;
@@ -786,6 +788,74 @@ static gboolean mat_lease_matches (LgRoute *route)
   return ok;
 }
 
+/* Nonblocking audit handshake, only called under route_lock by the sink
+ * streaming thread. Never consume a verdict from an earlier stream. */
+static gboolean mat_read_uint (const char *path, guint *value)
+{
+  gchar *s = NULL, *end;
+  if (!g_file_get_contents (path, &s, NULL, NULL))
+    return FALSE;
+  guint64 n = g_ascii_strtoull (s, &end, 10);
+  gboolean ok = end != s && !*g_strstrip (end) && n <= G_MAXUINT;
+  if (ok)
+    *value = (guint) n;
+  g_free (s);
+  return ok;
+}
+
+static void mat_reset_audit (LgRoute *route)
+{
+  route->mat_request = route->mat_good = 0;
+  route->mat_requested_at = route->mat_verified_at = 0;
+  route->mat_audit_epoch = g_atomic_int_get (&route->mat_epoch);
+}
+
+static gboolean mat_auto_audit (LgRoute *route, gint64 now)
+{
+  guint request, completed, verified;
+  if (route->mat_audit_epoch != g_atomic_int_get (&route->mat_epoch))
+    mat_reset_audit (route);
+  if (!mat_read_uint (MAT_SYS "audit_request", &request)
+      || !mat_read_uint (MAT_SYS "audit_completed", &completed)
+      || !mat_read_uint (MAT_SYS "audit_mat_verified", &verified))
+    goto invalid;
+  if (route->mat_request) {
+    if (request != route->mat_request)
+      goto invalid;
+    if (completed == request) {
+      if (verified != request)
+        goto invalid;
+      route->mat_request = 0;
+      route->mat_good = MIN (route->mat_good + 1, 3u);
+      route->mat_verified_at = now;
+    } else if (now - route->mat_requested_at > G_TIME_SPAN_SECOND)
+      goto invalid;
+  }
+  if (!route->mat_request &&
+      (!route->mat_verified_at || now - route->mat_verified_at >= 250 * G_TIME_SPAN_MILLISECOND)) {
+    if (request != completed)
+      goto invalid;
+    guint next = request + 1;
+    if (!next)
+      next = 1;
+    gchar s[16];
+    gint len = g_snprintf (s, sizeof s, "%u", next);
+    int fd = open (MAT_SYS "audit_request", O_WRONLY | O_CLOEXEC);
+    gboolean ok = fd >= 0 && write (fd, s, len) == len;
+    if (fd >= 0)
+      close (fd);
+    if (!ok)
+      goto invalid;
+    route->mat_request = next;
+    route->mat_requested_at = now;
+  }
+  return route->mat_good == 3 && now - route->mat_verified_at <= G_TIME_SPAN_SECOND;
+
+invalid:
+  mat_reset_audit (route);
+  return FALSE;
+}
+
 static gboolean mat_format_step (LgRoute *route, gboolean due)
 {
   gboolean playing = sink_playing (route), ok = TRUE;
@@ -1069,7 +1139,8 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
    * Recheck the live route at the last possible userspace boundary. The
    * upstream ALSA and graph reads are not an atomic hardware transaction. */
   gboolean playing = sink_playing (route);
-  gboolean enabled = !access (MAT_ENABLE, F_OK);
+  gboolean automatic = !access (MAT_AUTO, F_OK);
+  gboolean enabled = automatic || !access (MAT_ENABLE, F_OK);
   gboolean bypass = enabled && playing && route->stable_windows >= 8
       && route->unmixed && lg_bypassing () == 1;
   gboolean release = FALSE, lost = FALSE;
@@ -1079,7 +1150,14 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
        !mat_lease_matches (route) ||
        lgmat_check (&route->mat_format, lgroute_control_get_output)))
     lost = TRUE;
-  if (bypass && payload && route->sink && route->native_es && route->own
+  gboolean audited = !automatic;
+  if (automatic && bypass && route->mat_format.owned && route->sink
+      && !route->failed && mat_lease_matches (route)
+      && !lgmat_check (&route->mat_format, lgroute_control_get_output))
+    audited = mat_auto_audit (route, now);
+  else if (automatic)
+    mat_reset_audit (route);
+  if (bypass && audited && payload && route->sink && route->native_es && route->own
       && route->configured && !route->failed && route->mat_format.owned
       && epoch == g_atomic_int_get (&route->mat_epoch)
       && mat_lease_matches (route)
@@ -1093,7 +1171,7 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
         && gst_buffer_fill (buffer, 0, data, size) == size) {
       release = TRUE;
       if (!route->mat_live)
-        lgroute_log ("V11 MAT payload enabled on %s", route->resource);
+        lgroute_log ("V12 MAT payload enabled on %s (automatic audit=%d)", route->resource, automatic);
       route->mat_live = TRUE;
     }
   }
@@ -1387,6 +1465,8 @@ void lgroute_disarm (LgRoute *route)
   route->restarts = 0;
   route->mat_live = FALSE;
   mat_new_epoch (route);
+  route->mat_request = route->mat_good = 0;
+  route->mat_requested_at = route->mat_verified_at = 0;
 #ifdef LGROUTE_CONTROL_OUTPUT
   if (route->mat_format.owned) {
     int result = lgmat_restore (&route->mat_format, lgroute_control_get_output,

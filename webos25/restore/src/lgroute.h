@@ -27,6 +27,9 @@ typedef struct {
   LgMatFormat mat_format;
   gint mat_epoch;
   gboolean mat_live;
+  guint mat_request, mat_good;
+  gint mat_audit_epoch;
+  gint64 mat_requested_at, mat_verified_at;
   const gchar *reason;
   gchar unavailable[LGROUTE_WHY + 32];   /* reason, when eARC became unavailable */
   gchar resource[16], stream_id[128], converter[9];
