@@ -3,6 +3,7 @@
 #define LGROUTE_H
 #include <gst/gst.h>
 #include "lgroute-control.h"
+#include "lgroute-mat-format.h"
 
 typedef struct LgSession LgSession;
 
@@ -22,6 +23,8 @@ typedef struct {
   gint64 window_start, last_push;   /* carrier pace check */
   guint64 window_media;
   guint slow_windows;
+  guint stable_windows;
+  LgMatFormat mat_format;
   const gchar *reason;
   gchar unavailable[LGROUTE_WHY + 32];   /* reason, when eARC became unavailable */
   gchar resource[16], stream_id[128], converter[9];
