@@ -36,7 +36,6 @@ GST_DEBUG_CATEGORY_STATIC (lgroute_debug);
 /* LG's debug config never routes our category to legacy-log, so testers only see this file. */
 #define ROUTE_LOG LGROUTE_RUN "/lgroute.log"
 #define MAT_AUTO LGROUTE_RUN "/c4-mat-auto"
-#define MAT_SYS "/sys/module/earc_route/parameters/"
 #define MAT_BYTES 61440
 /* The carrier's bytes per second: 192 kHz, 8 channels, 16 bit. */
 #define CARRIER_BYTES_PER_SECOND (192000 * 8 * 2)
@@ -773,83 +772,40 @@ static GstPadProbeReturn event_probe (GstPad *pad, GstPadProbeInfo *info, gpoint
 
 #ifdef LGROUTE_CONTROL_OUTPUT
 /* Serialize the global output word with disarm. No rewrite on policy changes. */
-static gboolean mat_lease_matches (LgRoute *route)
+/* Query the descriptor itself: a stale owner of the same renderer must fail.
+ * The kernel's write handler does not change the lease for either command. */
+static gboolean mat_lease_query (LgRoute *route, char command)
 {
-  gchar *value = NULL;
-  gboolean ok = route->lease_fd >= 0 && route->lease > 0
-      && g_file_get_contents ("/sys/module/earc_route/parameters/app_route",
-          &value, NULL, NULL)
-      && !strcmp (g_strstrip (value), route->lease == 1 ? "1" : "2");
-  g_free (value);
-  return ok;
+  return route->lease_fd >= 0 && write (route->lease_fd, &command, 1) == 1;
 }
 
-/* Nonblocking audit handshake, only called under route_lock by the sink
- * streaming thread. Never consume a verdict from an earlier stream. */
-static gboolean mat_read_uint (const char *path, guint *value)
+static gboolean mat_lease_matches (LgRoute *route)
 {
-  gchar *s = NULL, *end;
-  if (!g_file_get_contents (path, &s, NULL, NULL))
-    return FALSE;
-  guint64 n = g_ascii_strtoull (s, &end, 10);
-  gboolean ok = end != s && !*g_strstrip (end) && n <= G_MAXUINT;
-  if (ok)
-    *value = (guint) n;
-  g_free (s);
-  return ok;
+  return mat_lease_query (route, 'q');
 }
 
 static void mat_reset_audit (LgRoute *route)
 {
-  route->mat_request = route->mat_good = 0;
-  route->mat_requested_at = route->mat_verified_at = 0;
+  route->mat_good = 0;
+  route->mat_verified_at = 0;
   route->mat_audit_epoch = g_atomic_int_get (&route->mat_epoch);
 }
 
+/* Validate each candidate burst synchronously. Keep the V12 three spaced
+ * successful observations before initial release, without cached verdicts. */
 static gboolean mat_auto_audit (LgRoute *route, gint64 now)
 {
-  guint request, completed, verified;
   if (route->mat_audit_epoch != g_atomic_int_get (&route->mat_epoch))
     mat_reset_audit (route);
-  if (!mat_read_uint (MAT_SYS "audit_request", &request)
-      || !mat_read_uint (MAT_SYS "audit_completed", &completed)
-      || !mat_read_uint (MAT_SYS "audit_mat_verified", &verified))
-    goto invalid;
-  if (route->mat_request) {
-    if (request != route->mat_request)
-      goto invalid;
-    if (completed == request) {
-      if (verified != request)
-        goto invalid;
-      route->mat_request = 0;
-      route->mat_good = MIN (route->mat_good + 1, 3u);
-      route->mat_verified_at = now;
-    } else if (now - route->mat_requested_at > G_TIME_SPAN_SECOND)
-      goto invalid;
+  if (!mat_lease_query (route, 'v')) {
+    mat_reset_audit (route);
+    return FALSE;
   }
-  if (!route->mat_request &&
-      (!route->mat_verified_at || now - route->mat_verified_at >= 250 * G_TIME_SPAN_MILLISECOND)) {
-    if (request != completed)
-      goto invalid;
-    guint next = request + 1;
-    if (!next)
-      next = 1;
-    gchar s[16];
-    gint len = g_snprintf (s, sizeof s, "%u", next);
-    int fd = open (MAT_SYS "audit_request", O_WRONLY | O_CLOEXEC);
-    gboolean ok = fd >= 0 && write (fd, s, len) == len;
-    if (fd >= 0)
-      close (fd);
-    if (!ok)
-      goto invalid;
-    route->mat_request = next;
-    route->mat_requested_at = now;
+  if (!route->mat_good || now - route->mat_verified_at >= 250 * G_TIME_SPAN_MILLISECOND) {
+    route->mat_good = MIN (route->mat_good + 1, 3u);
+    route->mat_verified_at = now;
   }
-  return route->mat_good == 3 && now - route->mat_verified_at <= G_TIME_SPAN_SECOND;
-
-invalid:
-  mat_reset_audit (route);
-  return FALSE;
+  return route->mat_good == 3;
 }
 
 static gboolean mat_format_step (LgRoute *route, gboolean due)
@@ -1459,12 +1415,13 @@ void lgroute_disarm (LgRoute *route)
   if (route->truehd_mat) {
     route->mat_live = FALSE;
     mat_new_epoch (route);
-    route->mat_request = route->mat_good = 0;
-    route->mat_requested_at = route->mat_verified_at = route->mat_blocked_since = 0;
+    route->mat_good = 0;
+    route->mat_verified_at = route->mat_blocked_since = 0;
 #ifdef LGROUTE_CONTROL_OUTPUT
     if (route->mat_format.owned) {
-      int result = lgmat_restore (&route->mat_format, lgroute_control_get_output,
-          lgroute_control_set_output);
+      int result = mat_lease_matches (route)
+          ? lgmat_restore (&route->mat_format, lgroute_control_get_output,
+              lgroute_control_set_output) : -1;
       if (result != 0) {
         route->mat_restore_failed = TRUE;
         g_atomic_int_set (&mat_unsafe, 1);

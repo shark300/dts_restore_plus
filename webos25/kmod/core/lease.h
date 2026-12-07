@@ -35,6 +35,11 @@ static long lease_write(struct target_file *file, const char *user, unsigned lon
     char value = 0;
     (void)position;
     if (length < 1 || length > 2 || EARC_LEASE_COPY_BYTE(&value, user)) return -22;
+    /* Optional target-specific query; it must not acquire or change a lease. */
+#ifdef EARC_LEASE_QUERY
+    if (length == 1 && (value == 'q' || value == 'v'))
+        return EARC_LEASE_QUERY(file, value);
+#endif
     if (value < '0' || value > '2') return -22;
     __atomic_store_n(&lease_word, (unsigned long)file | (unsigned long)(value - '0'), __ATOMIC_RELEASE);
     __atomic_store_n(&app_route, (unsigned int)(value - '0'), __ATOMIC_RELEASE);
