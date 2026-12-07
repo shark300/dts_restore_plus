@@ -86,8 +86,10 @@ static int app_lease (gint value)
 void lgroute_log (const gchar *format, ...)
 {
   FILE *log = fopen (ROUTE_LOG, "a");
-  if (log && fseek (log, 0, SEEK_END) == 0 && ftell (log) > 65536)
-    log = freopen (ROUTE_LOG, "w", log);
+  if (log && fseek (log, 0, SEEK_END) == 0 && ftell (log) > 1048576) {
+    fclose (log);
+    return; /* Preserve initial setup, never truncate. */
+  }
   if (!log)
     return;
   GDateTime *now = g_date_time_new_now_local ();
@@ -107,7 +109,7 @@ void lgroute_log (const gchar *format, ...)
  * ordered worker sends every request. A request owns copies of what it needs
  * and shares only the session, so it never touches an LgRoute. */
 struct LgSession {
-  gint refs, reporting;
+  gint refs, reporting, accepted;
   gchar pipeline[64], codec[32], immersive[16];   /* LG's own report, written by the worker only */
 };
 
@@ -231,10 +233,12 @@ static void run_request (gpointer data, gpointer unused)
   } else {
     if (!session->pipeline[0] && !input_query (session))
       lgroute_log ("LG does not report this pipeline, 8-channel PCM not described");
-    else
+    else {
+      gboolean accepted = input_set (session->pipeline, request->resource, "pcm", "8", "none");
+      g_atomic_int_set (&session->accepted, accepted);
       lgroute_log ("described %s to LG as 8-channel PCM: %s", request->resource,
-          input_set (session->pipeline, request->resource, "pcm", "8", "none")
-          ? "accepted" : "refused");
+          accepted ? "accepted" : "refused");
+    }
     g_atomic_int_set (&session->reporting, 0);
   }
   session_unref (session);
@@ -424,7 +428,8 @@ static GstPadProbeReturn silence (GstPadProbeInfo *info)
   if (!buffer)
     return GST_PAD_PROBE_DROP;
   GST_PAD_PROBE_INFO_DATA (info) = buffer;
-  gst_buffer_memset (buffer, 0, 0, gst_buffer_get_size (buffer));
+  if (gst_buffer_memset (buffer, 0, 0, gst_buffer_get_size (buffer)) != gst_buffer_get_size (buffer))
+    return GST_PAD_PROBE_DROP;
   return GST_PAD_PROBE_OK;
 }
 
@@ -495,7 +500,7 @@ static void route_fail (LgRoute *route, const gchar *reason)
   route->failed = TRUE;
   route->reason = reason;
   GST_WARNING_OBJECT (route->element, "lgroute: HD transport failed: %s", reason);
-  lgroute_log ("failed, decoding instead: %s", reason);
+  lgroute_log ("V9 route failed: %s", reason);
 }
 
 static gboolean pad_has_carrier (GstPad *pad)
@@ -527,6 +532,7 @@ static void restart_pace (LgRoute *route)
   route->window_start = route->last_push = 0;
   route->window_media = 0;
   route->slow_windows = 0;
+  route->stable_windows = 0;
 }
 
 static gboolean sink_playing (LgRoute *route)
@@ -584,12 +590,19 @@ static gboolean carrier_slow (LgRoute *route, gsize size, gint64 now)
     route->window_start = playing ? now : 0;
     route->window_media = 0;
     route->slow_windows = 0;
+    route->stable_windows = 0;
     return FALSE;
   }
   route->window_media += gst_util_uint64_scale (size, GST_SECOND, CARRIER_BYTES_PER_SECOND);
   if (route->window_media < PACE_WINDOW)
     return FALSE;
   guint64 took = (guint64) (now - route->window_start) * GST_USECOND;
+  lgroute_log ("V9 pace: media=%" G_GUINT64_FORMAT " ms wall=%" G_GUINT64_FORMAT " ms last-buffer=%" G_GSIZE_FORMAT " bytes gap=%" G_GINT64_FORMAT " us previous-slow=%u lease-held=%d",
+      route->window_media / GST_MSECOND, took / GST_MSECOND, size, gap, route->slow_windows, route->lease_fd >= 0);
+  if (route->unmixed && took >= route->window_media * 9 / 10
+      && took <= route->window_media * 11 / 10) {
+    if (route->stable_windows < 8) route->stable_windows++;
+  } else route->stable_windows = 0;
   if (took > 3 * route->window_media) {
     route->slow_windows++;
     gchar *lg = lg_output ();
@@ -690,6 +703,43 @@ static GstPadProbeReturn event_probe (GstPad *pad, GstPadProbeInfo *info, gpoint
   return GST_PAD_PROBE_OK;
 }
 
+#ifdef LGROUTE_CONTROL_OUTPUT
+/* Serialize the global output word with disarm. No rewrite on policy changes. */
+static gboolean mat_lease_matches (LgRoute *route)
+{
+  gchar *value = NULL;
+  gboolean ok = route->lease_fd >= 0 && route->lease > 0
+      && g_file_get_contents ("/sys/module/earc_route/parameters/app_route", &value, NULL, NULL)
+      && !strcmp (g_strstrip (value), route->lease == 1 ? "1" : "2");
+  g_free (value);
+  return ok;
+}
+
+static gboolean mat_format_step (LgRoute *route, gboolean due)
+{
+  gboolean playing = sink_playing (route), ok = TRUE;
+  g_mutex_lock (&route_lock);
+  if (!route->sink || !route->native_es || !route->configured || route->failed) {
+    ok = FALSE;
+  } else if (route->mat_format.attempted) {
+    if (due && (!route->unmixed || !mat_lease_matches (route)
+        || lgmat_check (&route->mat_format, lgroute_control_get_output))) {
+      lgroute_log ("V9 MAT output/lease lost; no rewrite");
+      ok = FALSE;
+    }
+  } else if (playing && route->unmixed && route->stable_windows >= 8) {
+    if (!mat_lease_matches (route)
+        || lgmat_apply (&route->mat_format, lgroute_control_get_output, lgroute_control_set_output)) {
+      lgroute_log ("V9 MAT output refused or baseline changed");
+      ok = FALSE;
+    } else lgroute_log ("V9 MAT output verified: 2,7,0,0,0 (zero payload)");
+  }
+  g_mutex_unlock (&route_lock);
+  return ok;
+}
+
+#endif
+
 static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpointer data)
 {
   LgRoute *route = data;
@@ -756,14 +806,21 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
     set_pcm (route, FALSE);
     route->configured = configure_converter (route);
     if (!route->configured) {
-      route_fail (route, "bypass converter missing, ambiguous, or not configurable");
+      route_fail (route, "own ES queue-to-lipsync path missing or ambiguous");
       return GST_PAD_PROBE_DROP;
     }
     GST_INFO_OBJECT (route->element, "lgroute: bypass transport verified, first carrier buffer");
     route->configured_at = g_get_monotonic_time ();
+    GstCaps *observed = gst_pad_get_current_caps (pad);
+    gchar *observed_text = observed ? gst_caps_to_string (observed) : g_strdup ("none");
+    GstBuffer *first_buffer = GST_PAD_PROBE_INFO_BUFFER (info);
+    lgroute_log ("V9 renderer caps: %s; first-buffer=%" G_GSIZE_FORMAT " bytes pts=%" G_GUINT64_FORMAT " duration=%" G_GUINT64_FORMAT, observed_text,
+        gst_buffer_get_size (first_buffer), GST_BUFFER_PTS (first_buffer), GST_BUFFER_DURATION (first_buffer));
+    g_free (observed_text);
+    if (observed) gst_caps_unref (observed);
     carrier_native = route->native_es;
     if (route->native_es)
-      lgroute_log ("native ES bypass tail %s of this renderer", route->converter);
+      lgroute_log ("V9 native ES bypass tail %s of this renderer", route->converter);
     else
       lgroute_log ("configured converter %s%s", route->converter, route->own ? " of this renderer" : "");
     /* After a track switch LG's renderer keeps the old track's pace: a G3 and
@@ -803,12 +860,45 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
       route->feeding = TRUE;
     }
   }
+  /* Include the first buffer: do not depend on the producer flag surviving
+   * intermediate elements. Old-track buffers returned above are untouched. */
+  if (route->native_es) {
+    GstBuffer *buffer = gst_buffer_make_writable (GST_PAD_PROBE_INFO_BUFFER (info));
+    if (!buffer) return GST_PAD_PROBE_DROP;
+    GST_PAD_PROBE_INFO_DATA (info) = buffer;
+    GST_BUFFER_FLAG_SET (buffer, ES_FLAG);
+  }
   gint64 now = g_get_monotonic_time ();
   gboolean due = now >= route->next_check, was_unmixed = route->unmixed;
   /* Read on every buffer: LG can switch eARC back to mixed at any time, and a mixed
    * eARC plays the carrier as noise. It is one cheap ALSA ioctl read. */
   char why[LGROUTE_WHY] = "sound output is not a receiver";
   int unmixed = lgroute_control_receiver () ? lgroute_control_unmixed_why (why) : -1;
+  /* V9 zero-payload experiment: after LG accepted the session label and the
+   * sink is playing, take its own lease even if LG claims it is unmixed.
+   * Re-report once with the lease held to exercise LG's normal output policy.
+   * No explicit codec/rate register writes or renderer restarts are added. */
+  if (!route->native_es && route->lease_fd < 0 && unmixed >= 0 && sink_playing (route)) {
+    gboolean attempted = FALSE;
+    g_mutex_lock (&route_lock);
+    if (route->sink && route->session && route->lease && route->lease_fd < 0
+        && g_atomic_int_get (&route->session->accepted)
+        && !g_atomic_int_get (&route->session->reporting)) {
+      attempted = TRUE;
+      route->lease_fd = app_lease (route->lease);
+    }
+    g_mutex_unlock (&route_lock);
+    if (attempted) {
+      if (route->lease_fd < 0) {
+        route_fail (route, "V9 earc_route did not take the lease");
+        return GST_PAD_PROBE_DROP;
+      }
+      lgroute_log ("V9 lease acquired on %s after accepted session label; prior unmixed=%d", route->resource, unmixed);
+      report_pcm (route);
+      route->mixed_since = 0;
+      restart_pace (route);
+    }
+  }
   /* LG mixes a codec the receiver does not list; with the lease, earc_route keeps
    * LG from setting the mix word again once this clears it. */
   if (unmixed == 0 && route->lease_fd >= 0 && lgroute_control_unmix () == 0)
@@ -822,7 +912,7 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
     int bypassing = lg_bypassing ();
     if (bypassing > 0 && access (BYPASS_SEEN, F_OK))
       g_file_set_contents (BYPASS_SEEN, "", 0, NULL);
-    route->in_mixer = bypassing == 0 && !access (BYPASS_SEEN, F_OK);
+    route->in_mixer = bypassing != 1;
   }
   gboolean in_mixer = unmixed > 0 && route->in_mixer;
   /* After a track switch LG keeps the previous track's mixer route; rewriting
@@ -849,13 +939,8 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
     if (due)
       report_pcm (route);
     if (route->lease_fd < 0 && now - route->mixed_since >= LEASE_AFTER) {
-      if ((route->lease_fd = app_lease (route->lease)) < 0) {
-        route_fail (route, "earc_route did not take the lease");
-        return GST_PAD_PROBE_DROP;
-      }
-      /* The lease gets its own second to unmix eARC. */
-      route->mixed_since = now;
-      lgroute_log ("LG kept the carrier mixed, earc_route holds LG's bypass for %s", route->resource);
+      route_fail (route, "V9 session not ready for lease while mixed");
+      return GST_PAD_PROBE_DROP;
     }
   }
   route->unmixed = unmixed > 0;
@@ -882,12 +967,20 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
     route_fail (route, "LG plays the carrier too slowly");
     return GST_PAD_PROBE_DROP;
   }
+  if (!route->unmixed) route->stable_windows = 0;
+  #ifdef LGROUTE_CONTROL_OUTPUT
+  if (!mat_format_step (route, due)) {
+    route_fail (route, "V9 MAT format guard failed");
+    return GST_PAD_PROBE_DROP;
+  }
+  #endif
   if (due)
     route->next_check = now + 250 * G_TIME_SPAN_MILLISECOND;
   /* Mixed eARC would play the carrier as noise, and so does a carrier LG plays
    * at the wrong speed (a tester heard seconds of it before the third slow
    * window): send silence until LG unmixes and the pace is back. */
-  return route->unmixed && !route->slow_windows ? GST_PAD_PROBE_OK : silence (info);
+  /* Diagnostic build: never release a real MAT payload to the renderer. */
+  return silence (info);
 }
 
 /* The factories of the sinks under top, for the route log. */
@@ -925,7 +1018,7 @@ void lgroute_init (LgRoute *route, GstElement *element)
   memset (route, 0, sizeof *route);
   route->element = element;
   route->lease_fd = -1;
-  route->native_es = !access (LGROUTE_RUN "/native-es", F_OK);
+  route->native_es = FALSE;
 }
 
 /* The first verified LG sink under top; count the verified ones, total every audiosink. */
@@ -1106,7 +1199,17 @@ gboolean lgroute_arm (LgRoute *route)
     gst_object_unref (sink);
     return FALSE;
   }
-  route->native_es |= switch_native_es (pad);
+  /* C4 V9 diagnostic: acquire the bypass lease before carrier CAPS.
+   * This is not a HBR configuration or a claim of receiver lock. */
+  route->native_es = TRUE;
+  route->lease_fd = app_lease (route->lease);
+  if (route->lease_fd < 0) {
+    route_fail (route, "V9 early ES lease unavailable");
+    gst_object_unref (pad);
+    gst_object_unref (sink);
+    return FALSE;
+  }
+  lgroute_log ("V9 ES lease acquired before carrier caps on %s", resource);
   /* The probes run at once on sticky events, so the route is published first.
    * Until our caps reach the sink, what arrives there is the earlier stream's. */
   route->waiting = TRUE;
@@ -1156,6 +1259,15 @@ void lgroute_disarm (LgRoute *route)
   route->first = route->feeding = route->configured = route->unmixed = FALSE;
   route->restart_pending = route->waiting = route->draining = route->in_mixer = route->rerouted = FALSE;
   route->restarts = 0;
+  #ifdef LGROUTE_CONTROL_OUTPUT
+  if (route->mat_format.owned) {
+    int result = lgmat_restore (&route->mat_format, lgroute_control_get_output,
+        lgroute_control_set_output);
+    lgroute_log ("V9 MAT rollback: %s", result == 0 ? "original verified"
+        : result == 1 ? "external change left untouched" : "FAILED; reboot required");
+  }
+  memset (&route->mat_format, 0, sizeof route->mat_format);
+  #endif
   int lease_fd = route->lease_fd;
   route->lease_fd = -1;
   route->lease = 0;
