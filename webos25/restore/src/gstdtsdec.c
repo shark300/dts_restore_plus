@@ -2183,6 +2183,7 @@ gst_truehd_mat_start (GstAudioDecoder * decoder)
   self->synced = FALSE;
   dts->pt_output_ok = TRUE;
   lgroute_init (&dts->hd_route, GST_ELEMENT (dts));
+  dts->hd_route.truehd_mat = !access (LGROUTE_RUN "/c4-mat-auto", F_OK);
   return TRUE;
 }
 
@@ -2235,6 +2236,11 @@ gst_truehd_mat_fallback (GstAudioDecoder * decoder)
   lgroute_log ("truehd: decoding instead (%s)",
       dts->hd_route.reason ? dts->hd_route.reason : "HD route not armed");
   gst_dtsdec_hd_close (dts);
+  if (dts->hd_route.mat_restore_failed) {
+    GST_ELEMENT_ERROR (dts, STREAM, FAILED, ("TrueHD MAT rollback failed"),
+        ("PCM fallback refused; reboot required"));
+    return GST_FLOW_ERROR;
+  }
   gst_element_post_message (GST_ELEMENT (dts),
       gst_message_new_element (GST_OBJECT (dts),
           gst_structure_new_empty ("truehdmat-fallback")));
@@ -2307,9 +2313,17 @@ gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
   }
   output = gst_buffer_new_wrapped_full (0, data, size, 0, size, data, av_free);
   dts->pt_output_ok = dts->pt_output_ok && gst_dtsdec_passthrough_allowed (dts);
-  if (!dts->pt_output_ok)
-    gst_buffer_memset (output, 0, 0, size);
-  gst_dtsdec_hd_lead (dts, output);
+  if (dts->hd_route.truehd_mat) {
+    if (!dts->pt_output_ok || !lgroute_mat_stage (&dts->hd_route, output)) {
+      gst_buffer_unref (output);
+      return gst_truehd_mat_fallback (decoder);
+    }
+    GST_BUFFER_FLAG_SET (output, LGAO_BUFFER_FLAG_ES);
+  } else {
+    if (!dts->pt_output_ok)
+      gst_buffer_memset (output, 0, 0, size);
+    gst_dtsdec_hd_lead (dts, output);
+  }
   result = self->pending;
   self->pending = 0;
   return gst_audio_decoder_finish_frame (decoder, output, result);

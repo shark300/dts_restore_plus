@@ -3,6 +3,7 @@
 #define LGROUTE_H
 #include <gst/gst.h>
 #include "lgroute-control.h"
+#include "lgroute-mat-format.h"
 
 typedef struct LgSession LgSession;
 
@@ -23,6 +24,15 @@ typedef struct {
   gint64 window_start, last_push;   /* carrier pace check */
   guint64 window_media;
   guint slow_windows;
+  gboolean truehd_mat, mat_restore_failed;
+  guint stable_windows;
+  LgMatFormat mat_format;
+  gint mat_epoch;
+  gboolean mat_live;
+  guint mat_request, mat_good;
+  gint mat_audit_epoch;
+  gint64 mat_requested_at, mat_verified_at;
+
   const gchar *reason;
   gchar unavailable[LGROUTE_WHY + 32];   /* reason, when eARC became unavailable */
   gchar resource[16], stream_id[128], converter[9];
@@ -35,6 +45,7 @@ void lgroute_init (LgRoute *route, GstElement *element);
 gboolean lgroute_arm (LgRoute *route);
 void lgroute_disarm (LgRoute *route);
 GstCaps *lgroute_carrier_caps (void);
+gboolean lgroute_mat_stage (LgRoute *route, GstBuffer *buffer);
 /* One line in the tester-visible route log. */
 void lgroute_log (const gchar *format, ...) G_GNUC_PRINTF (1, 2);
 #endif
