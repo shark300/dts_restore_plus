@@ -41,7 +41,7 @@ mkdir -p "$OUT"
 CTX="$(mktemp -d)"
 trap 'rmdir "$CTX"' EXIT
 if [ "${REUSE_BUILD_IMAGE:-0}" != 1 ]; then
-docker build -t dts25-dtsdec-build -f - "$CTX" <<'DOCKERFILE_EOF'
+  docker build -t dts25-dtsdec-build -f - "$CTX" <<'DOCKERFILE_EOF'
 FROM debian:12-slim
 ENV DEBIAN_FRONTEND=noninteractive
 

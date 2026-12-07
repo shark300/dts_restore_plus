@@ -2227,9 +2227,11 @@ gst_truehd_mat_fallback (GstAudioDecoder * decoder)
   GstDtsDec *dts = GST_DTSDEC (decoder);
   if (!self->terminal_failure) {
     self->terminal_failure = TRUE;
-    const gchar *reason = dts->hd_route.reason ? dts->hd_route.reason : "HD route not armed";
+    const gchar *reason = dts->hd_route.reason ? dts->hd_route.reason
+        : "HD route not armed";
     lgroute_log ("V9 TrueHD terminal failure: %s", reason);
-    GST_ELEMENT_ERROR (dts, STREAM, FAILED, ("TrueHD diagnostic route failed"), ("%s", reason));
+    GST_ELEMENT_ERROR (dts, STREAM, FAILED, ("TrueHD diagnostic route failed"),
+        ("%s", reason));
     gst_dtsdec_hd_close (dts);
   }
   return GST_FLOW_ERROR;
@@ -2378,7 +2380,7 @@ dtsdec_element_init (GstPlugin * plugin)
   av_log_set_level (AV_LOG_ERROR);
 
   return gst_element_register (plugin, "truehdmat", GST_RANK_NONE,
-        gst_truehd_mat_get_type ());
+      gst_truehd_mat_get_type ());
 }
 
 static gboolean
