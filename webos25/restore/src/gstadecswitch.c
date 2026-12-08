@@ -1073,29 +1073,27 @@ gst_adecswitch_handle_message (GstBin *bin, GstMessage *message)
       && !g_strcmp0 (self->decoder_factory, "truehdmat") && !self->truehd_fallback) {
     gboolean atmos;
     if (gst_structure_get_boolean (gst_message_get_structure (message), "atmos", &atmos)) {
-      gint serial = g_atomic_int_add (&self->label_serial, 1) + 1;
       gchar *stream_id = gst_pad_get_stream_id (self->sinkpad);
-      (void) serial;
-      if (stream_id) {
+      g_atomic_int_inc (&self->label_serial);
+      if (stream_id && *stream_id) {
         GstStructure *info = gst_structure_new ("media-info",
             "stream-id", G_TYPE_STRING, stream_id,
             "immersive", G_TYPE_STRING, atmos ? "ATMOS" : "none", NULL);
-        gchar *note = g_strdup_printf ("experimental media-info: stream-id=%s immersive=%s",
-            stream_id, atmos ? "ATMOS" : "none");
-        gst_adecswitch_note (note);
-        g_free (note);
-        /* libpf drops media-info from sources named decproxy*, including
-         * this bin. Keep the bin name for LG decodebin3 compatibility. */
+        /* libpf drops media-info from sources containing "decproxy".
+         * The switch must retain that name for LG decodebin3 compatibility,
+         * so preserve the active TrueHD child's identity as message source.
+         * The application message owns info and references its source;
+         * gst_element_post_message takes ownership even on failure. */
         gboolean posted = gst_element_post_message (GST_ELEMENT (self),
             gst_message_new_application (GST_MESSAGE_SRC (message), info));
-        note = g_strdup_printf ("experimental media-info: source=%s posted=%d",
-            GST_OBJECT_NAME (GST_MESSAGE_SRC (message)), posted);
-        gst_adecswitch_note (note);
-        g_free (note);
-        g_free (stream_id);
+        GST_DEBUG_OBJECT (self, "TrueHD media-info: immersive=%s posted=%d",
+            atmos ? "ATMOS" : "none", posted);
+        if (!posted)
+          gst_adecswitch_note ("truehd: native media-info could not be posted");
       } else {
-        gst_adecswitch_note ("experimental media-info: missing stream-id");
+        gst_adecswitch_note ("truehd: native media-info missing stream-id");
       }
+      g_free (stream_id);
     }
     gst_message_unref (message);
     return;
