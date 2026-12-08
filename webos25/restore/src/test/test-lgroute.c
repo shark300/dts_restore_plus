@@ -18,6 +18,8 @@
 #define LGROUTE_SNDOUT "/tmp/lgroute-test-run/sndout"
 #define LGROUTE_LEASE "/tmp/lgroute-test-run/earc_route"
 #define LGROUTE_HD_PROBES "/tmp/lgroute-test-run/hd_probes_registered"
+#define LGROUTE_C4_FP "/tmp/lgroute-test-run/c4-stock.fp"
+#define LGROUTE_C4_KERNEL "/tmp/lgroute-test-run/c4-kernel"
 #define LGROUTE_PT "/tmp/lgroute-test-run/passthrough"
 #define LGROUTE_HD "/tmp/lgroute-test-run/passthrough-hd"
 #include "../lgroute.h"
@@ -1152,6 +1154,41 @@ static void race_tests (void)
   }
 }
 
+static void c4_identity_tests (void)
+{
+  static const char fp[] = "product_id=OLED77C47LA.DVSQLJP\n"
+      "libgstlibav=b6bd548d7ce362613fff6674a4556b85\n"
+      "libgstisomp4=fc669a9c2b03581fcb2f88654129989d\n"
+      "libgstmpegtsdemux=45eade4fe51301b9b736fe6789669018\n";
+  LgRoute route;
+  g_assert_true (g_file_set_contents (LGROUTE_C4_FP, fp, -1, NULL));
+  g_assert_true (g_file_set_contents (LGROUTE_C4_KERNEL, "6.12.44-352\n", -1, NULL));
+  g_assert_true (g_file_set_contents (LGROUTE_C4_TEST, "native\n", -1, NULL));
+  lgroute_init (&route, NULL);
+  g_assert_false (route.c4_native_test); /* normal DTS route never opts in */
+  lgroute_c4_truehd_experiment (&route);
+  g_assert_true (route.native_es && route.c4_native_test);
+  g_assert_false (route.c4_no_lease);
+  g_assert_true (g_file_set_contents (LGROUTE_C4_TEST, "no-lease\n", -1, NULL));
+  lgroute_init (&route, NULL);
+  lgroute_c4_truehd_experiment (&route);
+  g_assert_true (route.native_es && route.c4_native_test && route.c4_no_lease);
+  gchar *other = replace_text (fp, "OLED77C47LA", "OLED55C32LA");
+  g_assert_true (g_file_set_contents (LGROUTE_C4_FP, other, -1, NULL));
+  g_free (other);
+  lgroute_init (&route, NULL);
+  lgroute_c4_truehd_experiment (&route);
+  g_assert_false (route.c4_native_test || route.c4_no_lease);
+  g_assert_true (g_file_set_contents (LGROUTE_C4_FP, fp, -1, NULL));
+  g_assert_true (g_file_set_contents (LGROUTE_C4_KERNEL, "6.12.44-other\n", -1, NULL));
+  lgroute_init (&route, NULL);
+  lgroute_c4_truehd_experiment (&route);
+  g_assert_false (route.c4_native_test || route.c4_no_lease);
+  g_unlink (LGROUTE_C4_TEST);
+  g_unlink (LGROUTE_C4_FP);
+  g_unlink (LGROUTE_C4_KERNEL);
+}
+
 static void native_es_tests (void)
 {
   LgRoute selected;
@@ -1253,6 +1290,37 @@ static void native_es_tests (void)
   g_assert_cmpint (carrier (&route, TRUE), ==, GST_PAD_PROBE_DROP);
   g_assert_cmpint (formats, ==, formats_before);
   lgroute_disarm (&route);
+  /* C4 no-lease: verified native graph and actual bypass are mandatory.
+   * Never take the lease or clear the mixer; mute on mixed/unknown state. */
+  reset (&route);
+  route.native_es = route.c4_native_test = route.c4_no_lease = TRUE;
+  caps_event (&route);
+  graph = "digraph {\nqueue_04180027_0000000000000001_out0 -> lipsync_04230029_0000000000000002_in0;\n}\n";
+  aren_tail = 0x04230029;
+  int leases_before = lease_writes, unmix_before = unmixes;
+  g_assert_true (g_file_set_contents (LGROUTE_SNDOUT, ARC_STATUS ("Pass-Through"), -1, NULL));
+  g_assert_cmpint (carrier (&route, TRUE), ==, GST_PAD_PROBE_OK);
+  g_assert_false (last_silent);
+  g_assert_cmpint (carrier (&route, TRUE), ==, GST_PAD_PROBE_OK);
+  g_assert_false (last_silent);
+  g_assert_false (lease_open);
+  g_assert_true (g_file_set_contents (LGROUTE_SNDOUT, ARC_STATUS ("PCM"), -1, NULL));
+  g_assert_cmpint (carrier (&route, TRUE), ==, GST_PAD_PROBE_OK);
+  g_assert_true (last_silent);
+  g_assert_true (g_file_set_contents (LGROUTE_SNDOUT, ARC_STATUS ("Pass-Through"), -1, NULL));
+  g_assert_cmpint (carrier (&route, TRUE), ==, GST_PAD_PROBE_OK);
+  g_assert_false (last_silent);
+  g_unlink (LGROUTE_SNDOUT);
+  g_assert_cmpint (carrier (&route, TRUE), ==, GST_PAD_PROBE_OK);
+  g_assert_true (last_silent);
+  route.mixed_since -= 2 * G_TIME_SPAN_SECOND;
+  route.last_push = g_get_monotonic_time ();
+  g_assert_cmpint (carrier (&route, TRUE), ==, GST_PAD_PROBE_DROP);
+  g_assert_true (route.failed);
+  g_assert_cmpint (lease_writes, ==, leases_before);
+  g_assert_cmpint (unmixes, ==, unmix_before);
+  lgroute_disarm (&route);
+  g_unlink (BYPASS_SEEN);
   g_rmdir (LGROUTE_INSTANCES "/04230029");
   close (device);
 #endif
@@ -1572,6 +1640,7 @@ int main (int argc, char **argv)
   handoff_tests ();
   lease_tests ();
   race_tests ();
+  c4_identity_tests ();
   native_es_tests ();
   g_print ("LG route: PCM/native ES transport, carrier flags, CAPS changes and failure refusal pass\n");
   return 0;

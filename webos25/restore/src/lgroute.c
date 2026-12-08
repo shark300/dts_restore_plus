@@ -35,6 +35,13 @@ GST_DEBUG_CATEGORY_STATIC (lgroute_debug);
 #define GST_CAT_DEFAULT (lgroute_debug)
 /* LG's debug config never routes our category to legacy-log, so testers only see this file. */
 #define ROUTE_LOG LGROUTE_RUN "/lgroute.log"
+#ifndef LGROUTE_C4_FP
+#define LGROUTE_C4_FP "/var/lib/webosbrew/dts25/stock.fp"
+#endif
+#ifndef LGROUTE_C4_KERNEL
+#define LGROUTE_C4_KERNEL "/proc/sys/kernel/osrelease"
+#endif
+#define LGROUTE_C4_TEST LGROUTE_RUN "/c4-truehd-test"
 /* The carrier's bytes per second: 192 kHz, 8 channels, 16 bit. */
 #define CARRIER_BYTES_PER_SECOND (192000 * 8 * 2)
 #define PACE_WINDOW (GST_SECOND / 4)
@@ -403,6 +410,20 @@ static gboolean configure_converter (LgRoute *route)
 
 /* The sink is read under the lock but driven outside it, so a disarm on another
  * thread can neither free it under us nor wait on a pad we are blocked in. */
+static void set_sink_pcm (GstElement *sink, gboolean value, gboolean c4_test)
+{
+  /* Native ES needs pcm-multi-ch=false. Avoid redundant setter calls only
+   * in the opt-in C4 experiment; still clear a genuinely enabled flag. */
+  GParamSpec *prop = g_object_class_find_property (G_OBJECT_GET_CLASS (sink), "pcm-multi-ch");
+  if (c4_test && prop && (prop->flags & G_PARAM_READABLE)) {
+    gboolean current = FALSE;
+    g_object_get (sink, "pcm-multi-ch", &current, NULL);
+    if (current == value)
+      return;
+  }
+  g_object_set (sink, "pcm-multi-ch", value, NULL);
+}
+
 static void set_pcm (LgRoute *route, gboolean on)
 {
   /* A failed route only waits for its disarm. A tester's TV logged a failed
@@ -414,7 +435,7 @@ static void set_pcm (LgRoute *route, gboolean on)
   g_mutex_unlock (&route_lock);
   if (!sink)
     return;
-  g_object_set (sink, "pcm-multi-ch", on && !route->native_es, NULL);
+  set_sink_pcm (sink, on && !route->native_es, route->c4_native_test);
   gst_object_unref (sink);
 }
 
@@ -783,6 +804,8 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
     }
     if (!route->native_es) {
       report_pcm (route);
+    } else if (route->c4_no_lease) {
+      lgroute_log ("C4 TrueHD test: native ES, no earc_route lease on %s", route->resource);
     } else {
       if (route->lease_fd < 0)
         route->lease_fd = app_lease (route->lease);
@@ -821,7 +844,16 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
    * while the word read unmixed: white noise at the receiver. The kernel's
    * status names the route it took. It counts once this TV has shown its
    * bypass there, so a kernel that words it differently changes nothing. */
-  if (unmixed > 0 && (due || !route->unmixed)) {
+  if (route->c4_no_lease && unmixed > 0) {
+    /* Do not trust the mixer request alone without the lease. Require a
+     * positive reading of the actual bypass before forwarding any payload. */
+    int bypassing = lg_bypassing ();
+    route->in_mixer = bypassing == 0;
+    if (bypassing < 0) {
+      unmixed = -1;
+      g_strlcpy (why, "C4 test: actual bypass not confirmed", sizeof why);
+    }
+  } else if (unmixed > 0 && (due || !route->unmixed)) {
     int bypassing = lg_bypassing ();
     if (bypassing > 0 && access (BYPASS_SEEN, F_OK))
       g_file_set_contents (BYPASS_SEEN, "", 0, NULL);
@@ -951,6 +983,45 @@ void lgroute_init (LgRoute *route, GstElement *element)
   route->element = element;
   route->lease_fd = -1;
   route->native_es = !access (LGROUTE_RUN "/native-es", F_OK);
+}
+
+/* An explicit runtime-only experiment, never selected by the shared sink hash
+ * alone. The product and pristine plugin hashes must match the measured C4
+ * firmware, and the running kernel must match as well. Only truehdmat calls it. */
+void lgroute_c4_truehd_experiment (LgRoute *route)
+{
+  gchar *mode = NULL, *fp = NULL, *kernel = NULL;
+  if (!g_file_get_contents (LGROUTE_C4_TEST, &mode, NULL, NULL))
+    return;
+  g_strstrip (mode);
+  gboolean no_lease = !strcmp (mode, "no-lease");
+  if (strcmp (mode, "native") && !no_lease)
+    goto out;
+  if (!g_file_get_contents (LGROUTE_C4_FP, &fp, NULL, NULL)
+      || !g_file_get_contents (LGROUTE_C4_KERNEL, &kernel, NULL, NULL))
+    goto out;
+  if (strcmp (g_strstrip (kernel), "6.12.44-352"))
+    goto out;
+  gboolean model = FALSE, libav = FALSE, mp4 = FALSE, ts = FALSE;
+  gchar **lines = g_strsplit (fp, "\n", -1);
+  for (guint i = 0; lines[i]; i++) {
+    model |= g_str_has_prefix (lines[i], "product_id=OLED77C47LA");
+    libav |= !strcmp (lines[i], "libgstlibav=b6bd548d7ce362613fff6674a4556b85");
+    mp4 |= !strcmp (lines[i], "libgstisomp4=fc669a9c2b03581fcb2f88654129989d");
+    ts |= !strcmp (lines[i], "libgstmpegtsdemux=45eade4fe51301b9b736fe6789669018");
+  }
+  g_strfreev (lines);
+  if (!model || !libav || !mp4 || !ts)
+    goto out;
+  route->native_es = route->c4_native_test = TRUE;
+  route->c4_no_lease = no_lease;
+  lgroute_log ("C4 TrueHD experiment: %s", mode);
+out:
+  if (!route->c4_native_test)
+    lgroute_log ("C4 TrueHD experiment refused: mode or identity mismatch");
+  g_free (mode);
+  g_free (fp);
+  g_free (kernel);
 }
 
 /* The first verified LG sink under top; count the verified ones, total every audiosink. */
@@ -1221,7 +1292,7 @@ void lgroute_disarm (LgRoute *route)
     if (buffers) gst_pad_remove_probe (pad, buffers);
   }
   if (sink)
-    g_object_set (sink, "pcm-multi-ch", FALSE, NULL);
+    set_sink_pcm (sink, FALSE, route->c4_native_test);
   gst_clear_object (&pad);
   gst_clear_object (&sink);
 }

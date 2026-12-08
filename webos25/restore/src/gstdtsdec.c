@@ -2186,6 +2186,7 @@ gst_truehd_mat_start (GstAudioDecoder * decoder)
   self->synced = FALSE;
   dts->pt_output_ok = TRUE;
   lgroute_init (&dts->hd_route, GST_ELEMENT (dts));
+  lgroute_c4_truehd_experiment (&dts->hd_route);
   dts->hd_route.trace_truehd = g_file_test ("/tmp/truehd-trace", G_FILE_TEST_EXISTS);
   self->trace_input_last = self->trace_burst_last = self->trace_finish_end = 0;
   self->trace_max_input_gap = self->trace_max_mux = self->trace_report = 0;

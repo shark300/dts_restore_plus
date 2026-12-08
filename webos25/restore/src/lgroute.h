@@ -13,6 +13,7 @@ typedef struct {
   gulong events, buffers;
   gboolean first, feeding, configured, failed, unmixed, restart_pending, waiting, draining, own;
   gboolean native_es;
+  gboolean c4_native_test, c4_no_lease; /* opt-in, exact C4 firmware, TrueHD only */
   gboolean in_mixer;   /* the kernel feeds eARC from LG's mixer, whatever the mixer word says */
   gboolean rerouted;   /* LG was asked once to route this stream again */
   gboolean replay;     /* set by the decoder at EOS: the next arm replays this stream */
@@ -35,6 +36,7 @@ typedef struct {
 } LgRoute;
 
 void lgroute_init (LgRoute *route, GstElement *element);
+void lgroute_c4_truehd_experiment (LgRoute *route);
 gboolean lgroute_arm (LgRoute *route);
 void lgroute_disarm (LgRoute *route);
 GstCaps *lgroute_carrier_caps (void);
