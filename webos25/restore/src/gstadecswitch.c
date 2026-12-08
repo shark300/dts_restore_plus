@@ -1074,9 +1074,22 @@ gst_adecswitch_handle_message (GstBin *bin, GstMessage *message)
     gboolean atmos;
     if (gst_structure_get_boolean (gst_message_get_structure (message), "atmos", &atmos)) {
       gint serial = g_atomic_int_add (&self->label_serial, 1) + 1;
-      gst_adecswitch_check_label (self, serial,
-          (AudioLabel) { AUDIO_CODEC_TRUEHD, atmos ? ATMOS_ABSENT : ATMOS_PRESENT },
-          (AudioLabel) { AUDIO_CODEC_TRUEHD, atmos ? ATMOS_PRESENT : ATMOS_ABSENT });
+      gchar *stream_id = gst_pad_get_stream_id (self->sinkpad);
+      (void) serial;
+      if (stream_id) {
+        GstStructure *info = gst_structure_new ("media-info",
+            "stream-id", G_TYPE_STRING, stream_id,
+            "immersive", G_TYPE_STRING, atmos ? "ATMOS" : "none", NULL);
+        gchar *note = g_strdup_printf ("experimental media-info: stream-id=%s immersive=%s",
+            stream_id, atmos ? "ATMOS" : "none");
+        gst_adecswitch_note (note);
+        g_free (note);
+        gst_element_post_message (GST_ELEMENT (self),
+            gst_message_new_application (GST_OBJECT (self), info));
+        g_free (stream_id);
+      } else {
+        gst_adecswitch_note ("experimental media-info: missing stream-id");
+      }
     }
     gst_message_unref (message);
     return;
