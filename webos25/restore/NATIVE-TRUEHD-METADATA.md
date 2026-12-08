@@ -14,7 +14,3 @@ LG OLED C4, webOS 26 firmware 43.21.96; tested commit b7ec9a5f159facc72093d9f6e5
 - Duplicate AVConnector calls occur for native E-AC-3 too.
 
 The cleanup after b7ec9a5 is source-reviewed but not device-tested. A failed post or missing stream-id logs a diagnostic; there is no TrueHD Luna fallback and the decoder's existing report-on-change policy does not guarantee retry. No new behavior is claimed for untested routes.
-
-## Module layout
-
-The shared AudioLabel model and native/Luna/polling adapters live under src/audio-label. The decoder emits a typed audio-label-update message; the switch validates the active child and supplies the stream ID. Native output intentionally only updates immersive. Both plugins must be deployed together. Existing E-AC-3 polling and opt-in PCM behavior are retained. The legacy root audio-label.h is a compatibility include for existing tests.
