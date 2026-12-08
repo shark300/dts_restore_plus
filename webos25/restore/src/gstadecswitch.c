@@ -1084,8 +1084,14 @@ gst_adecswitch_handle_message (GstBin *bin, GstMessage *message)
             stream_id, atmos ? "ATMOS" : "none");
         gst_adecswitch_note (note);
         g_free (note);
-        gst_element_post_message (GST_ELEMENT (self),
-            gst_message_new_application (GST_OBJECT (self), info));
+        /* libpf drops media-info from sources named decproxy*, including
+         * this bin. Keep the bin name for LG decodebin3 compatibility. */
+        gboolean posted = gst_element_post_message (GST_ELEMENT (self),
+            gst_message_new_application (GST_MESSAGE_SRC (message), info));
+        note = g_strdup_printf ("experimental media-info: source=%s posted=%d",
+            GST_OBJECT_NAME (GST_MESSAGE_SRC (message)), posted);
+        gst_adecswitch_note (note);
+        g_free (note);
         g_free (stream_id);
       } else {
         gst_adecswitch_note ("experimental media-info: missing stream-id");
