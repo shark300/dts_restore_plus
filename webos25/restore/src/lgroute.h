@@ -23,6 +23,9 @@ typedef struct {
   gint64 window_start, last_push;   /* carrier pace check */
   guint64 window_media;
   guint slow_windows;
+  gboolean trace_truehd;
+  gint64 trace_sink_last, trace_sink_report, trace_sink_max_gap;
+  guint trace_sink_buffers;
   const gchar *reason;
   gchar unavailable[LGROUTE_WHY + 32];   /* reason, when eARC became unavailable */
   gchar resource[16], stream_id[128], converter[9];

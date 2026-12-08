@@ -2170,6 +2170,9 @@ typedef struct {
   GstDtsDec parent;
   gint pending;
   gboolean synced;
+  gint64 trace_input_last, trace_burst_last, trace_finish_end;
+  gint64 trace_max_input_gap, trace_max_mux, trace_report;
+  guint trace_frames, trace_bursts;
 } GstTruehdMat;
 typedef struct { GstDtsDecClass parent; } GstTruehdMatClass;
 G_DEFINE_TYPE (GstTruehdMat, gst_truehd_mat, GST_TYPE_DTSDEC)
@@ -2183,6 +2186,12 @@ gst_truehd_mat_start (GstAudioDecoder * decoder)
   self->synced = FALSE;
   dts->pt_output_ok = TRUE;
   lgroute_init (&dts->hd_route, GST_ELEMENT (dts));
+  dts->hd_route.trace_truehd = g_file_test ("/tmp/truehd-trace", G_FILE_TEST_EXISTS);
+  self->trace_input_last = self->trace_burst_last = self->trace_finish_end = 0;
+  self->trace_max_input_gap = self->trace_max_mux = self->trace_report = 0;
+  self->trace_frames = self->trace_bursts = 0;
+  if (dts->hd_route.trace_truehd)
+    lgroute_log ("thdtrace start");
   return TRUE;
 }
 
@@ -2262,6 +2271,22 @@ gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
     }
     return GST_FLOW_OK;
   }
+  gint64 trace_enter = dts->hd_route.trace_truehd ? g_get_monotonic_time () : 0;
+  if (trace_enter) {
+    gint64 gap = self->trace_input_last ? trace_enter - self->trace_input_last : 0;
+    self->trace_input_last = trace_enter;
+    self->trace_max_input_gap = MAX (self->trace_max_input_gap, gap);
+    self->trace_frames++;
+    if (gap > 25000) {
+      lgroute_log ("thdtrace input mono_us=%" G_GINT64_FORMAT
+          " gap_us=%" G_GINT64_FORMAT " since_finish_us=%" G_GINT64_FORMAT
+          " pending=%d pts_ns=%" G_GUINT64_FORMAT " dur_ns=%" G_GUINT64_FORMAT
+          " flags=0x%x", trace_enter, gap,
+          self->trace_finish_end ? trace_enter - self->trace_finish_end : 0,
+          self->pending, GST_BUFFER_PTS (input), GST_BUFFER_DURATION (input),
+          (guint) GST_BUFFER_FLAGS (input));
+    }
+  }
   if (!dts->spdif || dts->hd_route.failed) {
     if (dts->hd_route.failed || !gst_dtsdec_hd_open (dts, AV_CODEC_ID_TRUEHD)
         || (!dts->hd_route.configured && !gst_dtsdec_hd_set_caps (dts)))
@@ -2292,8 +2317,12 @@ gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
   packet.data = map.data;
   packet.size = map.size;
   packet.pts = packet.dts = AV_NOPTS_VALUE;
+  gint64 trace_mux_start = trace_enter ? g_get_monotonic_time () : 0;
   result = av_write_frame (dts->spdif, &packet);
   size = avio_close_dyn_buf (dts->spdif->pb, &data);
+  if (trace_enter)
+    self->trace_max_mux = MAX (self->trace_max_mux,
+        g_get_monotonic_time () - trace_mux_start);
   dts->spdif->pb = NULL;
   gst_buffer_unmap (input, &map);
   if (result < 0 || size < 0) {
@@ -2312,7 +2341,31 @@ gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
   gst_dtsdec_hd_lead (dts, output);
   result = self->pending;
   self->pending = 0;
-  return gst_audio_decoder_finish_frame (decoder, output, result);
+  if (!trace_enter)
+    return gst_audio_decoder_finish_frame (decoder, output, result);
+  gint64 burst_at = g_get_monotonic_time ();
+  gint64 burst_gap = self->trace_burst_last ? burst_at - self->trace_burst_last : 0;
+  self->trace_burst_last = burst_at;
+  self->trace_bursts++;
+  gboolean report = burst_gap > 25000 || self->trace_max_mux > 10000
+      || burst_at >= self->trace_report;
+  gint64 push_at = g_get_monotonic_time ();
+  GstFlowReturn flow = gst_audio_decoder_finish_frame (decoder, output, result);
+  self->trace_finish_end = g_get_monotonic_time ();
+  gint64 push_us = self->trace_finish_end - push_at;
+  if (report || push_us > 25000 || flow != GST_FLOW_OK) {
+    lgroute_log ("thdtrace mat mono_us=%" G_GINT64_FORMAT
+        " gap_us=%" G_GINT64_FORMAT " max_input_gap_us=%" G_GINT64_FORMAT
+        " max_mux_us=%" G_GINT64_FORMAT " finish_us=%" G_GINT64_FORMAT
+        " frames=%u bursts=%u bytes=%d pending=%d flow=%s",
+        burst_at, burst_gap, self->trace_max_input_gap, self->trace_max_mux,
+        push_us, self->trace_frames, self->trace_bursts, size, result,
+        gst_flow_get_name (flow));
+    self->trace_report = burst_at + G_TIME_SPAN_SECOND;
+    self->trace_max_input_gap = self->trace_max_mux = 0;
+    self->trace_frames = self->trace_bursts = 0;
+  }
+  return flow;
 }
 
 static void
@@ -2323,6 +2376,11 @@ gst_truehd_mat_flush (GstAudioDecoder * decoder, gboolean hard)
   (void) hard;
   self->pending = 0;
   self->synced = FALSE;
+  self->trace_input_last = self->trace_burst_last = self->trace_finish_end = 0;
+  self->trace_max_input_gap = self->trace_max_mux = self->trace_report = 0;
+  self->trace_frames = self->trace_bursts = 0;
+  if (dts->hd_route.trace_truehd)
+    lgroute_log ("thdtrace flush");
   /* Seeking resets MAT accumulation, not the already configured renderer. */
   avformat_free_context (dts->spdif);
   dts->spdif = NULL;

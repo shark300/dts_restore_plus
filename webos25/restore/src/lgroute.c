@@ -527,6 +527,8 @@ static void restart_pace (LgRoute *route)
   route->window_start = route->last_push = 0;
   route->window_media = 0;
   route->slow_windows = 0;
+  route->trace_sink_last = route->trace_sink_report = route->trace_sink_max_gap = 0;
+  route->trace_sink_buffers = 0;
 }
 
 static gboolean sink_playing (LgRoute *route)
@@ -694,6 +696,7 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
 {
   LgRoute *route = data;
   (void) pad;
+  gint64 trace_enter = route->trace_truehd ? g_get_monotonic_time () : 0;
   if (route->failed)
     return GST_PAD_PROBE_DROP;
   if (route->configured && !route->restart_pending && !converter_present (route)
@@ -887,6 +890,28 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
   /* Mixed eARC would play the carrier as noise, and so does a carrier LG plays
    * at the wrong speed (a tester heard seconds of it before the third slow
    * window): send silence until LG unmixes and the pace is back. */
+  if (trace_enter) {
+    GstBuffer *b = GST_PAD_PROBE_INFO_BUFFER (info);
+    gint64 gap = route->trace_sink_last ? trace_enter - route->trace_sink_last : 0;
+    route->trace_sink_last = trace_enter;
+    route->trace_sink_max_gap = MAX (route->trace_sink_max_gap, gap);
+    route->trace_sink_buffers++;
+    gint64 work = g_get_monotonic_time () - trace_enter;
+    if (gap > 25000 || work > 10000 || trace_enter >= route->trace_sink_report) {
+      lgroute_log ("thdtrace sink resource=%s mono_us=%" G_GINT64_FORMAT
+          " gap_us=%" G_GINT64_FORMAT " max_gap_us=%" G_GINT64_FORMAT
+          " work_us=%" G_GINT64_FORMAT " buffers=%u bytes=%" G_GSIZE_FORMAT
+          " pts_ns=%" G_GUINT64_FORMAT " dur_ns=%" G_GUINT64_FORMAT
+          " flags=0x%x pass=%d",
+          route->resource, trace_enter, gap, route->trace_sink_max_gap, work,
+          route->trace_sink_buffers, gst_buffer_get_size (b),
+          GST_BUFFER_PTS (b), GST_BUFFER_DURATION (b), (guint) GST_BUFFER_FLAGS (b),
+          route->unmixed && !route->slow_windows);
+      route->trace_sink_report = trace_enter + G_TIME_SPAN_SECOND;
+      route->trace_sink_max_gap = 0;
+      route->trace_sink_buffers = 0;
+    }
+  }
   return route->unmixed && !route->slow_windows ? GST_PAD_PROBE_OK : silence (info);
 }
 
