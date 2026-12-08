@@ -160,6 +160,12 @@ void lgroute_init (LgRoute *route, GstElement *element)
   route->lease_fd = -1;
 }
 
+/* The C4 native ES experiment is not available on the legacy transport. */
+void lgroute_c4_truehd_experiment (LgRoute *route)
+{
+  (void) route;
+}
+
 gboolean lgroute_arm (LgRoute *route)
 {
   /* truehdmat asks again for every frame. */

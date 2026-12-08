@@ -414,12 +414,14 @@ static void set_sink_pcm (GstElement *sink, gboolean value, gboolean c4_test)
 {
   /* Native ES needs pcm-multi-ch=false. Avoid redundant setter calls only
    * in the opt-in C4 experiment; still clear a genuinely enabled flag. */
-  GParamSpec *prop = g_object_class_find_property (G_OBJECT_GET_CLASS (sink), "pcm-multi-ch");
-  if (c4_test && prop && (prop->flags & G_PARAM_READABLE)) {
-    gboolean current = FALSE;
-    g_object_get (sink, "pcm-multi-ch", &current, NULL);
-    if (current == value)
-      return;
+  if (c4_test) {
+    GParamSpec *prop = g_object_class_find_property (G_OBJECT_GET_CLASS (sink), "pcm-multi-ch");
+    if (prop && (prop->flags & G_PARAM_READABLE)) {
+      gboolean current = FALSE;
+      g_object_get (sink, "pcm-multi-ch", &current, NULL);
+      if (current == value)
+        return;
+    }
   }
   g_object_set (sink, "pcm-multi-ch", value, NULL);
 }
