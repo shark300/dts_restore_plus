@@ -98,6 +98,7 @@
 #ifdef HAVE_CONFIG_H
 #include "config.h"
 #endif
+#include "audio-label/native.h"
 
 #ifdef HAVE_STDINT_H
 #include <stdint.h>
@@ -2280,9 +2281,8 @@ gst_truehd_mat_report_profile (GstTruehdMat * self)
 
   self->reported_atmos_state = self->atmos_state;
   gst_element_post_message (GST_ELEMENT (dts),
-      gst_message_new_element (GST_OBJECT (dts),
-          gst_structure_new ("truehdmat-profile", "atmos", G_TYPE_BOOLEAN,
-              self->atmos_state == ATMOS_PRESENT, NULL)));
+      audio_label_message (GST_OBJECT (dts),
+          (AudioLabel) { AUDIO_CODEC_TRUEHD, self->atmos_state }));
 }
 
 static GstFlowReturn
