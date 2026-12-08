@@ -37,7 +37,9 @@
 #endif
 
 #include "gstadecswitch.h"
-#include "audio-label.h"
+#include "audio-label/native.h"
+#include "audio-label/luna.h"
+#include "audio-label/polling.h"
 #include "lgroute-control.h"
 #include <stdio.h>
 #include <string.h>
@@ -222,250 +224,7 @@ gst_adecswitch_is_decproxy (GstElement * element)
  * as often as LG writes that pair. The call is the one lgroute.c makes for its
  * carrier.
  * ------------------------------------------------------------------------- */
-#ifndef LUNA_SEND
-#define LUNA_SEND "/usr/bin/luna-send"
-#endif
-#define LABEL_POLLS 16
-#define LABEL_POLL_US (300 * G_TIME_SPAN_MILLISECOND)
-
-/* @pipeline's object in a getAudioInputProperty @reply and its length, or NULL. */
-static const gchar *
-gst_adecswitch_label_object (const gchar * reply, const gchar * pipeline, gsize * length)
-{
-  gchar *key = g_strdup_printf ("\"pipelineId\":\"%s\"", pipeline);
-  const gchar *match = strstr (reply, key), *start = match, *end;
-
-  g_free (key);
-  while (start != NULL && start > reply && *start != '{')
-    start--;
-  end = match != NULL ? strchr (match, '}') : NULL;
-  if (end == NULL)
-    return NULL;
-  *length = end - start;
-  return start;
-}
-
-/* TRUE when @pipeline has both of the given audio input properties. */
-static gboolean
-gst_adecswitch_label_matches (const gchar * reply, const gchar * pipeline,
-    AudioLabel label)
-{
-  gsize length = 0;
-  const gchar *object = gst_adecswitch_label_object (reply, pipeline, &length);
-  const gchar *codec = audio_codec_to_string (label.codec);
-  const gchar *immersive = atmos_state_to_string (label.atmos);
-
-  if (object == NULL || codec == NULL || immersive == NULL)
-    return FALSE;
-
-  gchar *codec_key = g_strdup_printf ("\"codec\":\"%s\"", codec);
-  gchar *immersive_key = g_strdup_printf ("\"immersive\":\"%s\"", immersive);
-  gboolean matches = g_strstr_len (object, length, codec_key) != NULL
-      && g_strstr_len (object, length, immersive_key) != NULL;
-
-  g_free (codec_key);
-  g_free (immersive_key);
-  return matches;
-}
-
-/* @pipeline's codec in a getAudioInputProperty @reply. */
-static gboolean
-gst_adecswitch_label_codec (const gchar * reply, const gchar * pipeline, gchar codec[32])
-{
-  static const gchar key[] = "\"codec\":\"";
-  gsize length = 0;
-  const gchar *object = gst_adecswitch_label_object (reply, pipeline, &length), *value, *end;
-
-  value = object != NULL ? g_strstr_len (object, length, key) : NULL;
-  end = value != NULL ? strchr (value + sizeof key - 1, '"') : NULL;
-  if (end == NULL || end - value - (sizeof key - 1) >= 32)
-    return FALSE;
-  g_strlcpy (codec, value + sizeof key - 1, end - value - (sizeof key - 1) + 1);
-  return codec[0] != 0;
-}
-
-static gboolean
-gst_adecswitch_luna (const gchar * uri, const gchar * payload, gchar ** reply)
-{
-  const gchar *argv[] = { LUNA_SEND, "-n", "1", "-w", "2000", uri, payload, NULL };
-  /* LG's LD_PRELOAD in the media pipeline breaks luna-send. */
-  gchar **env = g_environ_unsetenv (g_get_environ (), "LD_PRELOAD"), *out = NULL;
-  gboolean ok = g_spawn_sync (NULL, (gchar **) argv, env, G_SPAWN_STDERR_TO_DEV_NULL,
-      NULL, NULL, &out, NULL, NULL, NULL) && out != NULL
-      && strstr (out, "\"returnValue\":true") != NULL;
-
-  g_strfreev (env);
-  if (reply != NULL)
-    *reply = out;
-  else
-    g_free (out);
-  return ok;
-}
-
-/* This process's pipeline id, from -scom.webos.pipeline.<id>. */
-static gboolean
-gst_adecswitch_pipeline_id (gchar id[64])
-{
-  static const gchar prefix[] = "-scom.webos.pipeline.";
-  gchar *args = NULL;
-  gsize length = 0;
-
-  id[0] = 0;
-  if (!g_file_get_contents ("/proc/self/cmdline", &args, &length, NULL))
-    return FALSE;
-  for (gchar * arg = args; arg < args + length; arg += strlen (arg) + 1)
-    if (g_str_has_prefix (arg, prefix))
-      g_strlcpy (id, arg + sizeof prefix - 1, 64);
-  g_free (args);
-  return id[0] != 0 && id[strspn (id,
-          "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")] == 0;
-}
-
-/* LG's audio sink in the pipeline we are in, or NULL. Returns a ref. */
-static GstElement *
-gst_adecswitch_find_sink (GstAdecSwitch * self)
-{
-  GstObject *top = gst_object_ref (GST_OBJECT_CAST (self)), *parent;
-  GstIterator *iterator;
-  GValue value = G_VALUE_INIT;
-  GstElement *found = NULL;
-
-  while ((parent = gst_object_get_parent (top)) != NULL) {
-    gst_object_unref (top);
-    top = parent;
-  }
-  iterator = GST_IS_BIN (top)
-      ? gst_bin_iterate_all_by_element_factory_name (GST_BIN (top), "audiosink") : NULL;
-  while (iterator != NULL && found == NULL) {
-    GstIteratorResult result = gst_iterator_next (iterator, &value);
-
-    if (result == GST_ITERATOR_RESYNC) {
-      gst_iterator_resync (iterator);
-      continue;
-    }
-    if (result != GST_ITERATOR_OK)
-      break;
-    GObject *sink = g_value_get_object (&value);
-    GObjectClass *klass = G_OBJECT_GET_CLASS (sink);
-    if (g_object_class_find_property (klass, "index")
-        && g_object_class_find_property (klass, "mixer"))
-      found = gst_object_ref (GST_ELEMENT (sink));
-    g_value_reset (&value);
-  }
-  g_value_unset (&value);
-  if (iterator != NULL)
-    gst_iterator_free (iterator);
-  gst_object_unref (top);
-  return found;
-}
-
-/* LG keys its reports by the audio sink's resource: ADEC<n> or AMIXER<n>. */
-static gboolean
-gst_adecswitch_resource (GstAdecSwitch * self, gchar resource[16])
-{
-  GstElement *sink = gst_adecswitch_find_sink (self);
-  guint index = 0;
-  gboolean mixer = FALSE;
-
-  if (sink == NULL)
-    return FALSE;
-  g_object_get (sink, "index", &index, "mixer", &mixer, NULL);
-  g_snprintf (resource, 16, "%s%u", mixer ? "AMIXER" : "ADEC", index);
-  gst_object_unref (sink);
-  return TRUE;
-}
-
-/* One line in the receiver log testers send (lgroute.c writes the rest). */
-static void
-gst_adecswitch_note (const gchar * text)
-{
-  FILE *log = fopen (LGROUTE_RUN "/lgroute.log", "a");
-  GDateTime *now;
-  gchar *when;
-
-  if (log == NULL)
-    return;
-  now = g_date_time_new_now_local ();
-  when = g_date_time_format (now, "%T.%f");
-  fprintf (log, "%.12s %s\n", when, text);
-  g_free (when);
-  g_date_time_unref (now);
-  fclose (log);
-}
-
-typedef struct
-{
-  GstAdecSwitch *self;
-  gint serial;
-  AudioLabel match;
-  AudioLabel replacement;
-} LabelCheck;
-
-/* Its own thread: LG lists a pipeline up to a few seconds after it starts,
- * and its decoder's report can change the label after that. */
-static gpointer
-gst_adecswitch_label_thread (gpointer data)
-{
-  LabelCheck *check = data;
-  GstAdecSwitch *self = check->self;
-  gchar pipeline[64], resource[16];
-
-  for (guint i = 0; i < LABEL_POLLS && gst_adecswitch_pipeline_id (pipeline); i++) {
-    gchar *reply = NULL;
-    gboolean wrong;
-
-    g_usleep (LABEL_POLL_US);
-    if (g_atomic_int_get (&self->label_serial) != check->serial)
-      break;
-    wrong = gst_adecswitch_luna
-        ("luna://com.webos.service.audio/tv/getAudioInputProperty", "{}", &reply)
-        && gst_adecswitch_label_matches (reply, pipeline,
-            check->match);
-    g_free (reply);
-    if (wrong && gst_adecswitch_resource (self, resource)
-        && g_atomic_int_get (&self->label_serial) == check->serial) {
-      gchar *payload = g_strdup_printf ("{\"categoryType\":\"audioInputInfo\","
-          "\"requestType\":\"setAudioInputInfo\",\"pipelineInfo\":{\"pipelineId\":\"%s\","
-          "\"resource\":\"%s\",\"sourceType\":\"MEDIA\"},\"categoryInfo\":{\"codec\":\"%s\","
-          "\"immersive\":\"%s\"}}", pipeline, resource,
-          audio_codec_to_string (check->replacement.codec),
-          atmos_state_to_string (check->replacement.atmos));
-      gboolean ok = gst_adecswitch_luna
-          ("luna://com.webos.service.audio/tv/setQualityAttribute", payload, NULL);
-      gchar *text = g_strdup_printf ("audio label: LG reported codec=%s, immersive=%s, "
-          "requested codec=%s, immersive=%s on %s: %s",
-          audio_codec_to_string (check->match.codec),
-          atmos_state_to_string (check->match.atmos),
-          audio_codec_to_string (check->replacement.codec),
-          atmos_state_to_string (check->replacement.atmos),
-          resource, ok ? "accepted" : "refused");
-
-      GST_INFO_OBJECT (self, "%s", text);
-      gst_adecswitch_note (text);
-      g_free (text);
-      g_free (payload);
-    }
-  }
-  gst_object_unref (self);
-  g_free (check);
-  return NULL;
-}
-
-static void
-gst_adecswitch_check_label (GstAdecSwitch * self, gint serial,
-    AudioLabel match, AudioLabel replacement)
-{
-  g_return_if_fail (audio_label_is_valid (match));
-  g_return_if_fail (audio_label_is_valid (replacement));
-
-  LabelCheck *check = g_new (LabelCheck, 1);
-
-  check->self = gst_object_ref (self);
-  check->serial = serial;
-  check->match = match;
-  check->replacement = replacement;
-  g_thread_unref (g_thread_new ("adecswitch-label", gst_adecswitch_label_thread, check));
-}
+/* Implementation in audio-label/polling.c. */
 
 /* ---------------------------------------------------------------------------
  * Decoded DTS/TrueHD to an eARC receiver as multichannel PCM (opt-in marker).
@@ -538,23 +297,6 @@ gst_adecswitch_fold_sides (guint8 * data, gsize size, guint width)
   }
 }
 
-static gboolean
-gst_adecswitch_set_label (const gchar * pipeline, const gchar * resource,
-    const gchar * codec, guint channels)
-{
-  gchar *channel = channels ? g_strdup_printf (",\"channel\":\"%u\"", channels) : g_strdup ("");
-  gchar *payload = g_strdup_printf ("{\"categoryType\":\"audioInputInfo\","
-      "\"requestType\":\"setAudioInputInfo\",\"pipelineInfo\":{\"pipelineId\":\"%s\","
-      "\"resource\":\"%s\",\"sourceType\":\"MEDIA\"},\"categoryInfo\":{\"codec\":\"%s\"%s,"
-      "\"immersive\":\"none\"}}", pipeline, resource, codec, channel);
-  gboolean ok = gst_adecswitch_luna
-      ("luna://com.webos.service.audio/tv/setQualityAttribute", payload, NULL);
-
-  g_free (payload);
-  g_free (channel);
-  return ok;
-}
-
 typedef struct
 {
   GstAdecSwitch *self;
@@ -568,16 +310,16 @@ gst_adecswitch_multich_thread (gpointer data)
   MultichLabel *label = data;
   GstAdecSwitch *self = label->self;
   gchar pipeline[64], resource[16], codec[32], saved[32] = "", *reply, *text;
-  gboolean known = gst_adecswitch_pipeline_id (pipeline), sent_ok = FALSE, reported = FALSE;
+  gboolean known = audio_label_luna_pipeline_id (pipeline), sent_ok = FALSE, reported = FALSE;
   guint tries = 0;
 
   while (known && g_atomic_int_get (&self->multich_serial) == label->serial) {
     gint unmixed;
 
-    g_usleep (LABEL_POLL_US);
+    g_usleep (AUDIO_LABEL_POLL_US);
     unmixed = lgroute_control_unmixed ();
     if (unmixed > 0 && tries > 0 && !reported) {
-      gst_adecswitch_note ("pcm: LG sends multichannel PCM to the receiver");
+      audio_label_note ("pcm: LG sends multichannel PCM to the receiver");
       reported = TRUE;
     }
     if (unmixed > 0)
@@ -585,22 +327,22 @@ gst_adecswitch_multich_thread (gpointer data)
     if (unmixed != 0 || tries >= MULTICH_TRIES)
       continue;
     reply = NULL;
-    if (gst_adecswitch_luna
+    if (audio_label_luna_call
         ("luna://com.webos.service.audio/tv/getAudioInputProperty", "{}", &reply)
-        && gst_adecswitch_label_codec (reply, pipeline, codec)
-        && gst_adecswitch_resource (self, resource)
+        && audio_label_luna_codec (reply, pipeline, codec)
+        && audio_label_luna_resource (GST_ELEMENT (self), resource)
         && g_atomic_int_get (&self->multich_serial) == label->serial) {
       if (strcmp (codec, "pcm"))
         g_strlcpy (saved, codec, sizeof saved);
-      sent_ok = gst_adecswitch_set_label (pipeline, resource, "pcm", label->channels);
+      sent_ok = audio_label_luna_set_pcm (pipeline, resource, "pcm", label->channels);
       if (tries++ == 0 && !reported) {
         text = g_strdup_printf ("pcm: described %s (was %s) to LG as %u-channel PCM: %s",
             resource, codec, label->channels, sent_ok ? "accepted" : "refused");
-        gst_adecswitch_note (text);
+        audio_label_note (text);
         g_free (text);
       }
       if (tries == MULTICH_TRIES)
-        gst_adecswitch_note ("pcm: LG keeps mixing eARC, the receiver gets stereo");
+        audio_label_note ("pcm: LG keeps mixing eARC, the receiver gets stereo");
       g_usleep (MULTICH_SETTLE_US);
     }
     g_free (reply);
@@ -608,10 +350,10 @@ gst_adecswitch_multich_thread (gpointer data)
 
   /* The next track's label is LG's to write; only our own is taken back. */
   reply = NULL;
-  if (saved[0] && gst_adecswitch_luna
+  if (saved[0] && audio_label_luna_call
       ("luna://com.webos.service.audio/tv/getAudioInputProperty", "{}", &reply)
-      && gst_adecswitch_label_codec (reply, pipeline, codec) && !strcmp (codec, "pcm"))
-    gst_adecswitch_set_label (pipeline, resource, saved, 0);
+      && audio_label_luna_codec (reply, pipeline, codec) && !strcmp (codec, "pcm"))
+    audio_label_luna_set_pcm (pipeline, resource, saved, 0);
   g_free (reply);
   gst_object_unref (self);
   g_free (label);
@@ -639,7 +381,7 @@ gst_adecswitch_multich_set (GstAdecSwitch * self, GstElement * sink, guint chann
     MultichLabel *label = g_new (MultichLabel, 1);
 
     g_object_set (sink, "pcm-multi-ch", TRUE, NULL);
-    gst_adecswitch_note (channels == 8 ? "pcm: 8 channels to the receiver, sides mixed into the rears"
+    audio_label_note (channels == 8 ? "pcm: 8 channels to the receiver, sides mixed into the rears"
         : "pcm: 6 channels to the receiver");
     label->self = gst_object_ref (self);
     label->serial = serial;
@@ -703,7 +445,7 @@ gst_adecswitch_multich_probe (GstPad * pad, GstPadProbeInfo * info, gpointer use
     /* On a G5, LG's sink came 100-300 ms after a first frame (see lgroute_arm). */
     gint64 deadline = g_get_monotonic_time () + MULTICH_SINK_WAIT_US;
 
-    while ((sink = gst_adecswitch_find_sink (self)) == NULL
+    while ((sink = audio_label_find_sink (GST_ELEMENT (self))) == NULL
         && g_get_monotonic_time () < deadline && !GST_PAD_IS_FLUSHING (pad))
       g_usleep (50 * G_TIME_SPAN_MILLISECOND);
     if (sink != NULL && !g_object_class_find_property (G_OBJECT_GET_CLASS (sink), "pcm-multi-ch"))
@@ -1048,7 +790,7 @@ gst_adecswitch_sink_event_probe (GstPad *pad, GstPadProbeInfo *info, gpointer da
     gint serial = g_atomic_int_add (&self->label_serial, 1) + 1;
 
     if (!g_strcmp0 (factory, DECPROXY_FACTORY))
-      gst_adecswitch_check_label (self, serial,
+      audio_label_poll_start (GST_ELEMENT (self), &self->label_serial, serial,
           (AudioLabel) { AUDIO_CODEC_AC3, ATMOS_PRESENT },
           (AudioLabel) { AUDIO_CODEC_EAC3, ATMOS_PRESENT });
   }
@@ -1068,31 +810,15 @@ gst_adecswitch_handle_message (GstBin *bin, GstMessage *message)
 {
   GstAdecSwitch *self = GST_ADECSWITCH (bin);
   if (GST_MESSAGE_TYPE (message) == GST_MESSAGE_ELEMENT
-      && gst_message_has_name (message, "truehdmat-profile")
-      && self->decoder && GST_MESSAGE_SRC (message) == GST_OBJECT (self->decoder)
-      && !g_strcmp0 (self->decoder_factory, "truehdmat") && !self->truehd_fallback) {
-    gboolean atmos;
-    if (gst_structure_get_boolean (gst_message_get_structure (message), "atmos", &atmos)) {
+      && gst_message_has_name (message, AUDIO_LABEL_MESSAGE)) {
+    AudioLabel label;
+    if (self->decoder && GST_MESSAGE_SRC (message) == GST_OBJECT (self->decoder)
+        && !self->truehd_fallback && audio_label_read_message (message, &label)) {
       gchar *stream_id = gst_pad_get_stream_id (self->sinkpad);
       g_atomic_int_inc (&self->label_serial);
-      if (stream_id && *stream_id) {
-        GstStructure *info = gst_structure_new ("media-info",
-            "stream-id", G_TYPE_STRING, stream_id,
-            "immersive", G_TYPE_STRING, atmos ? "ATMOS" : "none", NULL);
-        /* libpf drops media-info from sources containing "decproxy".
-         * The switch must retain that name for LG decodebin3 compatibility,
-         * so preserve the active TrueHD child's identity as message source.
-         * The application message owns info and references its source;
-         * gst_element_post_message takes ownership even on failure. */
-        gboolean posted = gst_element_post_message (GST_ELEMENT (self),
-            gst_message_new_application (GST_MESSAGE_SRC (message), info));
-        GST_DEBUG_OBJECT (self, "TrueHD media-info: immersive=%s posted=%d",
-            atmos ? "ATMOS" : "none", posted);
-        if (!posted)
-          gst_adecswitch_note ("truehd: native media-info could not be posted");
-      } else {
-        gst_adecswitch_note ("truehd: native media-info missing stream-id");
-      }
+      if (!audio_label_post_native (GST_ELEMENT (self), GST_MESSAGE_SRC (message),
+              stream_id, label))
+        audio_label_note ("audio label: native media-info not posted");
       g_free (stream_id);
     }
     gst_message_unref (message);

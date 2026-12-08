@@ -52,7 +52,8 @@ docker run --rm -i \
       libglib2.0-dev:armel >/dev/null 2>&1
 
     cp /work/gstadecswitch.c /work/gstadecswitch.h /work/lgroute-control.c /work/lgroute-control.h \
-      /work/audio-label.h /work/atmos-state.h /tmp/
+      /work/atmos-state.h /tmp/
+    cp -r /work/audio-label /tmp/
     cd /tmp
 
     export PKG_CONFIG_LIBDIR=/usr/lib/arm-linux-gnueabi/pkgconfig:/usr/share/pkgconfig
@@ -60,7 +61,7 @@ docker run --rm -i \
     LB=$(pkg-config --libs   gstreamer-1.0)
 
     arm-linux-gnueabi-gcc -shared -fPIC -O2 -Wall -o /out/libgstadecswitch.so \
-      gstadecswitch.c lgroute-control.c \
+      gstadecswitch.c lgroute-control.c audio-label/native.c audio-label/luna.c audio-label/polling.c \
       -DVERSION='"1.24.0-webosdts"' \
       -DPACKAGE='"dts_restore_plus"' \
       -DGST_PACKAGE_NAME='"WebOS DTS restore"' \
