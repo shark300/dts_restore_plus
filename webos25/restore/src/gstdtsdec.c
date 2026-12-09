@@ -2285,6 +2285,17 @@ gst_truehd_mat_report_profile (GstTruehdMat * self)
               self->atmos_state == ATMOS_PRESENT, NULL)));
 }
 
+static gboolean
+gst_truehd_mat_set_caps (GstAudioDecoder * decoder, AtmosState state)
+{
+  GstCaps *caps = lgroute_carrier_caps ();
+  if (state == ATMOS_PRESENT)
+    gst_caps_set_simple (caps, "atmos", G_TYPE_BOOLEAN, TRUE, NULL);
+  gboolean ok = gst_audio_decoder_set_output_caps (decoder, caps);
+  gst_caps_unref (caps);
+  return ok;
+}
+
 static GstFlowReturn
 gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
 {
@@ -2308,8 +2319,7 @@ gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
     return GST_FLOW_OK;
   }
   if (!dts->spdif || dts->hd_route.failed) {
-    if (dts->hd_route.failed || !gst_dtsdec_hd_open (dts, AV_CODEC_ID_TRUEHD)
-        || (!dts->hd_route.configured && !gst_dtsdec_hd_set_caps (dts)))
+    if (dts->hd_route.failed || !gst_dtsdec_hd_open (dts, AV_CODEC_ID_TRUEHD))
       return gst_truehd_mat_fallback (decoder);
   }
   if (!gst_buffer_map (input, &map, GST_MAP_READ))
@@ -2322,7 +2332,8 @@ gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
     dts->hd_route.reason = "TrueHD rate outside the 48 kHz family";
     return gst_truehd_mat_fallback (decoder);
   }
-  if (!self->synced) {
+  gboolean initial = !self->synced;
+  if (initial) {
     self->synced = map.size >= 10
         && GST_READ_UINT32_BE (map.data + 4) == 0xf8726fba;
     if (!self->synced) {
@@ -2331,6 +2342,15 @@ gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
     }
   }
   state = truehd_atmos_profile (map.data, map.size);
+  /* Initial carrier caps only; a seek keeps the configured renderer. */
+  if (initial && !dts->hd_route.configured) {
+    if (!gst_truehd_mat_set_caps (decoder, state)) {
+      gst_buffer_unmap (input, &map);
+      return gst_truehd_mat_fallback (decoder);
+    }
+    lgroute_log ("truehd: MAT carrier caps %s Atmos",
+        state == ATMOS_PRESENT ? "with" : "without");
+  }
   if (state != ATMOS_UNKNOWN)
     self->atmos_state = state;
   if (avio_open_dyn_buf (&dts->spdif->pb) < 0) {
