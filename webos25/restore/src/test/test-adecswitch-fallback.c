@@ -24,6 +24,7 @@ fake_contents (const gchar *name, gchar **contents, gsize *length, GError **erro
 #define lgroute_control_unmixed fake_unmixed
 #define lgroute_control_receiver fake_receiver
 #define g_file_get_contents fake_contents
+#define ENABLE_AUDIO_LABEL_CORRECTION 1
 #include "../gstadecswitch.c"
 #undef g_file_get_contents
 

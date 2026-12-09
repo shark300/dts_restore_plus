@@ -232,6 +232,9 @@ gst_adecswitch_is_decproxy (GstElement * element)
 #ifndef LUNA_SEND
 #define LUNA_SEND "/usr/bin/luna-send"
 #endif
+#ifndef ENABLE_AUDIO_LABEL_CORRECTION
+#define ENABLE_AUDIO_LABEL_CORRECTION 0
+#endif
 #define LABEL_POLLS 16
 #define LABEL_POLL_US (300 * G_TIME_SPAN_MILLISECOND)
 
@@ -462,6 +465,9 @@ static void
 gst_adecswitch_check_label (GstAdecSwitch * self, gint serial,
     AudioLabel match, AudioLabel replacement)
 {
+  if (!ENABLE_AUDIO_LABEL_CORRECTION)
+    return;
+
   g_return_if_fail (audio_label_is_valid (match));
   g_return_if_fail (audio_label_is_valid (replacement));
 
