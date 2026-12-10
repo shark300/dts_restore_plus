@@ -2173,6 +2173,7 @@ typedef struct {
   gboolean synced;
   AtmosState atmos_state;
   AtmosState reported_atmos_state;
+  AtmosState caps_atmos_state;
 } GstTruehdMat;
 typedef struct { GstDtsDecClass parent; } GstTruehdMatClass;
 G_DEFINE_TYPE (GstTruehdMat, gst_truehd_mat, GST_TYPE_DTSDEC)
@@ -2186,6 +2187,7 @@ gst_truehd_mat_start (GstAudioDecoder * decoder)
   self->synced = FALSE;
   self->atmos_state = ATMOS_UNKNOWN;
   self->reported_atmos_state = ATMOS_UNKNOWN;
+  self->caps_atmos_state = ATMOS_UNKNOWN;
   dts->pt_output_ok = TRUE;
   lgroute_init (&dts->hd_route, GST_ELEMENT (dts));
   return TRUE;
@@ -2332,8 +2334,7 @@ gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
     dts->hd_route.reason = "TrueHD rate outside the 48 kHz family";
     return gst_truehd_mat_fallback (decoder);
   }
-  gboolean initial = !self->synced;
-  if (initial) {
+  if (!self->synced) {
     self->synced = map.size >= 10
         && GST_READ_UINT32_BE (map.data + 4) == 0xf8726fba;
     if (!self->synced) {
@@ -2342,14 +2343,18 @@ gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
     }
   }
   state = truehd_atmos_profile (map.data, map.size);
-  /* Initial carrier caps only; a seek keeps the configured renderer. */
-  if (initial && !dts->hd_route.configured) {
-    if (!gst_truehd_mat_set_caps (decoder, state)) {
+  /* Keep the last advertised profile across flushes and STREAM_START.
+   * Only a valid changed profile may replace existing carrier caps. */
+  if (self->caps_atmos_state == ATMOS_UNKNOWN
+      || (state != ATMOS_UNKNOWN && state != self->caps_atmos_state)) {
+    AtmosState caps_state = state == ATMOS_PRESENT ? ATMOS_PRESENT : ATMOS_ABSENT;
+    if (!gst_truehd_mat_set_caps (decoder, caps_state)) {
       gst_buffer_unmap (input, &map);
       return gst_truehd_mat_fallback (decoder);
     }
+    self->caps_atmos_state = caps_state;
     lgroute_log ("truehd: MAT carrier caps %s Atmos",
-        state == ATMOS_PRESENT ? "with" : "without");
+        caps_state == ATMOS_PRESENT ? "with" : "without");
   }
   if (state != ATMOS_UNKNOWN)
     self->atmos_state = state;
