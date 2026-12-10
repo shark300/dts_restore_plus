@@ -627,6 +627,8 @@ static GstPadProbeReturn event_probe (GstPad *pad, GstPadProbeInfo *info, gpoint
     gst_event_parse_stream_start (event, &id);
     if (!id)
       id = "";
+    lgroute_log ("diag: sink STREAM_START %s seq=%u mono_us=%" G_GINT64_FORMAT " id=%.80s",
+        route->resource, gst_event_get_seqnum (event), g_get_monotonic_time (), id);
     if (!route->configured) {
       g_strlcpy (route->stream_id, id, sizeof route->stream_id);
     } else if (route->stream_id[0] && !g_strcmp0 (route->stream_id, id)) {
@@ -675,6 +677,12 @@ static GstPadProbeReturn event_probe (GstPad *pad, GstPadProbeInfo *info, gpoint
     GstCaps *caps = NULL;
     gst_event_parse_caps (event, &caps);
     gboolean is_carrier = caps_match_carrier (caps);
+    gchar *str = gst_caps_to_string (caps);
+    lgroute_log ("diag: sink CAPS %s seq=%u mono_us=%" G_GINT64_FORMAT " carrier=%d %s",
+        route->resource, gst_event_get_seqnum (event), g_get_monotonic_time (), is_carrier, str);
+    g_free (str);
+    if (is_carrier)
+      route->diag_buffer_pending = TRUE;
     if (!is_carrier) {
       /* The earlier stream's own caps, queued like its buffers. */
       if (route->waiting)
@@ -707,6 +715,14 @@ static GstPadProbeReturn buffer_probe (GstPad *pad, GstPadProbeInfo *info, gpoin
   (void) pad;
   if (route->failed)
     return GST_PAD_PROBE_DROP;
+  if (route->diag_buffer_pending || (!route->configured && route->first)) {
+    GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER (info);
+    route->diag_buffer_pending = FALSE;
+    lgroute_log ("diag: sink first carrier buffer %s mono_us=%" G_GINT64_FORMAT
+        " pts_ns=%" G_GUINT64_FORMAT " size=%" G_GSIZE_FORMAT,
+        route->resource, g_get_monotonic_time (), GST_BUFFER_PTS (buffer),
+        gst_buffer_get_size (buffer));
+  }
   if (route->configured && !route->restart_pending && !converter_present (route)
       && !restart_wanted (route, "LG rebuilt its audio path")) {
     route_fail (route, "LG rebuilt its audio path without our setup");
@@ -1183,6 +1199,7 @@ void lgroute_disarm (LgRoute *route)
   route->sinkpad = NULL;
   route->events = route->buffers = 0;
   route->session = NULL;
+  route->diag_buffer_pending = FALSE;
   route->mixed_since = 0;
   route->first = route->feeding = route->configured = route->unmixed = FALSE;
   route->restart_pending = route->waiting = route->draining = route->in_mixer = route->rerouted = FALSE;

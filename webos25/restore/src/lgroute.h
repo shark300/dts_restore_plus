@@ -13,6 +13,7 @@ typedef struct {
   gulong events, buffers;
   gboolean first, feeding, configured, failed, unmixed, restart_pending, waiting, draining, own;
   gboolean native_es;
+  gboolean diag_buffer_pending;
   gboolean in_mixer;   /* the kernel feeds eARC from LG's mixer, whatever the mixer word says */
   gboolean rerouted;   /* LG was asked once to route this stream again */
   gboolean replay;     /* set by the decoder at EOS: the next arm replays this stream */

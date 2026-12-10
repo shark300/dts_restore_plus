@@ -2174,9 +2174,97 @@ typedef struct {
   AtmosState atmos_state;
   AtmosState reported_atmos_state;
   AtmosState caps_atmos_state;
+  gulong diag_probe;
+  gboolean diag_src_buffer, diag_mat_buffer;
 } GstTruehdMat;
 typedef struct { GstDtsDecClass parent; } GstTruehdMatClass;
 G_DEFINE_TYPE (GstTruehdMat, gst_truehd_mat, GST_TYPE_DTSDEC)
+
+/* Experimental diagnostics only: sample queues once per outgoing CAPS event,
+ * never poll or alter queue limits. Names distinguish audio/video queues. */
+static void
+gst_truehd_mat_diag_queues (GstElement * element, guint32 seq)
+{
+  GstObject *top = gst_object_ref (element), *parent;
+  while ((parent = gst_object_get_parent (top))) {
+    gst_object_unref (top);
+    top = parent;
+  }
+  GstIterator *it = GST_IS_BIN (top) ? gst_bin_iterate_recurse (GST_BIN (top)) : NULL;
+  GValue value = G_VALUE_INIT;
+  guint found = 0;
+  for (guint i = 0; it && i < 256 && found < 16; i++) {
+    GstIteratorResult result = gst_iterator_next (it, &value);
+    if (result == GST_ITERATOR_RESYNC) {
+      gst_iterator_resync (it);
+      continue;
+    }
+    if (result != GST_ITERATOR_OK)
+      break;
+    GstElement *queue = g_value_get_object (&value);
+    GObjectClass *klass = G_OBJECT_GET_CLASS (queue);
+    GParamSpec *time = g_object_class_find_property (klass, "current-level-time");
+    GParamSpec *buffers = g_object_class_find_property (klass, "current-level-buffers");
+    GParamSpec *bytes = g_object_class_find_property (klass, "current-level-bytes");
+    if (time && buffers && bytes
+        && G_PARAM_SPEC_VALUE_TYPE (time) == G_TYPE_UINT64
+        && G_PARAM_SPEC_VALUE_TYPE (buffers) == G_TYPE_UINT
+        && G_PARAM_SPEC_VALUE_TYPE (bytes) == G_TYPE_UINT
+        && (time->flags & G_PARAM_READABLE) && (buffers->flags & G_PARAM_READABLE)
+        && (bytes->flags & G_PARAM_READABLE)) {
+      guint64 level_time = 0;
+      guint level_buffers = 0, level_bytes = 0;
+      g_object_get (queue, "current-level-time", &level_time,
+          "current-level-buffers", &level_buffers, "current-level-bytes", &level_bytes, NULL);
+      lgroute_log ("diag: queue %s seq=%u mono_us=%" G_GINT64_FORMAT
+          " time_ns=%" G_GUINT64_FORMAT " buffers=%u bytes=%u",
+          GST_OBJECT_NAME (queue), seq, g_get_monotonic_time (),
+          level_time, level_buffers, level_bytes);
+      found++;
+    }
+    g_value_reset (&value);
+  }
+  if (G_VALUE_TYPE (&value))
+    g_value_unset (&value);
+  if (it)
+    gst_iterator_free (it);
+  gst_object_unref (top);
+  if (!found)
+    lgroute_log ("diag: no readable queue levels seq=%u", seq);
+}
+
+static GstPadProbeReturn
+gst_truehd_mat_diag_src (GstPad * pad, GstPadProbeInfo * info, gpointer data)
+{
+  GstTruehdMat *self = data;
+  (void) pad;
+  if (GST_PAD_PROBE_INFO_TYPE (info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
+    GstEvent *event = GST_PAD_PROBE_INFO_EVENT (info);
+    if (GST_EVENT_TYPE (event) == GST_EVENT_CAPS) {
+      GstCaps *caps = NULL;
+      gst_event_parse_caps (event, &caps);
+      gchar *str = gst_caps_to_string (caps);
+      guint32 seq = gst_event_get_seqnum (event);
+      lgroute_log ("diag: decoder src CAPS %s seq=%u mono_us=%" G_GINT64_FORMAT " %s",
+          GST_OBJECT_NAME (self), seq, g_get_monotonic_time (), str);
+      g_free (str);
+      self->diag_src_buffer = TRUE;
+      gst_truehd_mat_diag_queues (GST_ELEMENT (self), seq);
+    } else if (GST_EVENT_TYPE (event) == GST_EVENT_STREAM_START) {
+      lgroute_log ("diag: decoder src STREAM_START %s seq=%u mono_us=%" G_GINT64_FORMAT,
+          GST_OBJECT_NAME (self), gst_event_get_seqnum (event), g_get_monotonic_time ());
+    }
+  } else if ((GST_PAD_PROBE_INFO_TYPE (info) & GST_PAD_PROBE_TYPE_BUFFER)
+      && self->diag_src_buffer) {
+    GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER (info);
+    self->diag_src_buffer = FALSE;
+    lgroute_log ("diag: decoder src first buffer %s mono_us=%" G_GINT64_FORMAT
+        " pts_ns=%" G_GUINT64_FORMAT " size=%" G_GSIZE_FORMAT,
+        GST_OBJECT_NAME (self), g_get_monotonic_time (), GST_BUFFER_PTS (buffer),
+        gst_buffer_get_size (buffer));
+  }
+  return GST_PAD_PROBE_OK;
+}
 
 static gboolean
 gst_truehd_mat_start (GstAudioDecoder * decoder)
@@ -2188,14 +2276,23 @@ gst_truehd_mat_start (GstAudioDecoder * decoder)
   self->atmos_state = ATMOS_UNKNOWN;
   self->reported_atmos_state = ATMOS_UNKNOWN;
   self->caps_atmos_state = ATMOS_UNKNOWN;
+  self->diag_src_buffer = self->diag_mat_buffer = FALSE;
   dts->pt_output_ok = TRUE;
   lgroute_init (&dts->hd_route, GST_ELEMENT (dts));
+  self->diag_probe = gst_pad_add_probe (GST_AUDIO_DECODER_SRC_PAD (decoder),
+      GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM | GST_PAD_PROBE_TYPE_BUFFER,
+      gst_truehd_mat_diag_src, self, NULL);
   return TRUE;
 }
 
 static gboolean
 gst_truehd_mat_stop (GstAudioDecoder * decoder)
 {
+  GstTruehdMat *self = (GstTruehdMat *) decoder;
+  if (self->diag_probe) {
+    gst_pad_remove_probe (GST_AUDIO_DECODER_SRC_PAD (decoder), self->diag_probe);
+    self->diag_probe = 0;
+  }
   gst_dtsdec_hd_close (GST_DTSDEC (decoder));
   g_clear_pointer (&GST_DTSDEC (decoder)->stream_id, g_free);
   return TRUE;
@@ -2348,11 +2445,14 @@ gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
   if (self->caps_atmos_state == ATMOS_UNKNOWN
       || (state != ATMOS_UNKNOWN && state != self->caps_atmos_state)) {
     AtmosState caps_state = state == ATMOS_PRESENT ? ATMOS_PRESENT : ATMOS_ABSENT;
+    lgroute_log ("diag: profile %s state=%d caps_state=%d mono_us=%" G_GINT64_FORMAT,
+        GST_OBJECT_NAME (self), state, caps_state, g_get_monotonic_time ());
     if (!gst_truehd_mat_set_caps (decoder, caps_state)) {
       gst_buffer_unmap (input, &map);
       return gst_truehd_mat_fallback (decoder);
     }
     self->caps_atmos_state = caps_state;
+    self->diag_mat_buffer = TRUE;
     lgroute_log ("truehd: MAT carrier caps %s Atmos",
         caps_state == ATMOS_PRESENT ? "with" : "without");
   }
@@ -2384,6 +2484,12 @@ gst_truehd_mat_handle_frame (GstAudioDecoder * decoder, GstBuffer * input)
     gst_buffer_memset (output, 0, 0, size);
   carrier = dts->pt_output_ok && dts->hd_silence >= 96000;
   gst_dtsdec_hd_lead (dts, output);
+  if (self->diag_mat_buffer) {
+    self->diag_mat_buffer = FALSE;
+    lgroute_log ("diag: first MAT output %s mono_us=%" G_GINT64_FORMAT
+        " size=%d real_carrier=%d pending=%d",
+        GST_OBJECT_NAME (self), g_get_monotonic_time (), size, carrier, self->pending);
+  }
   result = self->pending;
   self->pending = 0;
   flow = gst_audio_decoder_finish_frame (decoder, output, result);
