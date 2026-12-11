@@ -275,6 +275,24 @@ volume keys or Home and Mute buttons until the next restart (issue #5), and it n
 reboot to apply. After updating the app, press Turn on once so the TV gets the new boot
 script; the next restart clears what the old method left.
 
+## Experimental TrueHD-only CLI profile (native DTS TVs)
+
+On a TV such as the C4 that already supports DTS, build both core plugins from
+this branch (`restore/build.sh` and `restore/build-switch.sh`) before installing.
+Use `TRUEHD_ONLY=1 HD=1 sh install.sh` from the complete CLI payload and reboot.
+The persistent `/var/lib/webosbrew/dts25/truehd-only` marker makes the shared
+plugin register only `truehdmat` and excludes DTS caps from `adecswitch`.
+The stock container demuxers and parser are used (including stock Dolby Vision
+behavior); the app-DTS EDID override is not applied. TrueHD/MLP software fallback,
+Dolby switching, the routing watcher and eARC kernel helper remain in place.
+The independent DTS:X receiver capability hook is unaffected.
+
+This is a CLI experiment, not an app UI option or a supported release. Stock
+DTS autoplug and cross-family switches must be verified on-device. The DCA code
+is still linked into the shared plugin but its DTS element is not registered.
+Use `TRUEHD_ONLY=0 HD=1 sh install.sh` and reboot to return to the full profile.
+Omitting the variable preserves the installed choice (fresh installs are full).
+
 ## DTS:X to an eARC receiver (opt-in, issue #51)
 
 Some receivers play DTS:X but list DTS-HD without the DTS:X bit. An LG SN8Y lists

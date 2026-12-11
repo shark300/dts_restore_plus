@@ -490,6 +490,31 @@ int
 main (int argc, char **argv)
 {
   gst_init (&argc, &argv);
+  if (truehd_only_enabled ()) {
+    GstElementClass *klass = g_type_class_ref (GST_TYPE_ADECSWITCH);
+    GstPadTemplate *tmpl = gst_element_class_get_pad_template (klass, "sink");
+    GstCaps *caps = gst_pad_template_get_caps (tmpl);
+    const gchar *native[] = { "audio/x-dts", "audio/x-private1-dts",
+      "audio/x-unknown, codec-id=(string)A_DTS", NULL };
+    for (guint n = 0; native[n]; n++) {
+      GstCaps *dts = gst_caps_from_string (native[n]);
+      g_assert_false (gst_caps_can_intersect (caps, dts));
+      g_assert_null (gst_adecswitch_factory_for_caps (dts));
+      gst_caps_unref (dts);
+    }
+    GstCaps *truehd = gst_caps_from_string ("audio/x-true-hd");
+    GstCaps *dolby = gst_caps_from_string ("audio/x-eac3");
+    g_assert_true (gst_caps_can_intersect (caps, truehd));
+    g_assert_true (gst_caps_can_intersect (caps, dolby));
+    g_assert_cmpstr (gst_adecswitch_factory_for_caps (truehd), ==, "avdec_truehd");
+    g_assert_cmpstr (gst_adecswitch_factory_for_caps (dolby), ==, "decproxy");
+    gst_caps_unref (truehd);
+    gst_caps_unref (dolby);
+    gst_caps_unref (caps);
+    g_type_class_unref (klass);
+    g_print ("ok   TrueHD-only caps leave native DTS to LG\n");
+    return 0;
+  }
   /* LG's label for a Blu-ray style DD+ track. A tester's TV had the 2016 Dolby
    * Atmos demo disc's E-AC-3 JOC track as ac3 + atmos (reply copied from its
    * report) and sent stereo PCM. */

@@ -119,6 +119,7 @@
 #include <libavutil/opt.h>
 
 #include "gstdtsdec.h"
+#include "truehd-only.h"
 #include "dtsdec-track.h"
 #include "truehd-atmos.h"
 
@@ -2429,8 +2430,9 @@ dtsdec_element_init (GstPlugin * plugin)
    * warns "not compiled with thread support" on every avcodec_open2(). */
   av_log_set_level (AV_LOG_ERROR);
 
-  return gst_element_register (plugin, "dtsdec", GST_RANK_PRIMARY,
-      GST_TYPE_DTSDEC)
+  return (truehd_only_enabled ()
+      || gst_element_register (plugin, "dtsdec", GST_RANK_PRIMARY,
+          GST_TYPE_DTSDEC))
       && gst_element_register (plugin, "truehdmat", GST_RANK_NONE,
         gst_truehd_mat_get_type ());
 }

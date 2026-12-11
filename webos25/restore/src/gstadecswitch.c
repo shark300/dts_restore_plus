@@ -37,6 +37,7 @@
 #endif
 
 #include "gstadecswitch.h"
+#include "truehd-only.h"
 #include "audio-label.h"
 #include "lgroute-control.h"
 #include <stdio.h>
@@ -76,6 +77,19 @@ static GstStaticPadTemplate sink_template = GST_STATIC_PAD_TEMPLATE ("sink",
         "audio/x-true-hd; audio/x-mlp; "
         "audio/x-dts; audio/x-private1-dts; "
         "audio/x-unknown, codec-id = (string) A_DTS"));
+
+/* Do not claim native DTS on a TV that already supports it. Both the factory
+ * template (autoplug) and the instance template (ACCEPT_CAPS) must agree. */
+static GstStaticPadTemplate truehd_only_sink_template = GST_STATIC_PAD_TEMPLATE ("sink",
+    GST_PAD_SINK, GST_PAD_ALWAYS,
+    GST_STATIC_CAPS ("audio/x-ac3; audio/x-eac3; audio/x-private1-ac3; "
+        "audio/x-true-hd; audio/x-mlp"));
+
+static GstStaticPadTemplate *
+gst_adecswitch_sink_template (void)
+{
+  return truehd_only_enabled () ? &truehd_only_sink_template : &sink_template;
+}
 
 /* audio/x-media is what decproxy emits while its actual decoder is still a
  * puppet (gstdecproxy2.c:2085-2090); audio/x-raw is what our software decoders
@@ -181,6 +195,8 @@ gst_adecswitch_factory_for_caps (GstCaps * caps)
     return gst_adecswitch_truehd_passthrough (s) ? "truehdmat" : "avdec_truehd";
   if (!g_strcmp0 (name, "audio/x-mlp"))
     return "avdec_mlp";
+  if (truehd_only_enabled ())
+    return NULL;
   if (!g_strcmp0 (name, "audio/x-dts")
       || !g_strcmp0 (name, "audio/x-private1-dts"))
     return "dtsdec";
@@ -1266,7 +1282,8 @@ gst_adecswitch_class_init (GstAdecSwitchClass * klass)
           DEFAULT_POST_CHANGING_DECODER,
           G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 
-  gst_element_class_add_static_pad_template (element_class, &sink_template);
+  gst_element_class_add_static_pad_template (element_class,
+      gst_adecswitch_sink_template ());
   gst_element_class_add_static_pad_template (element_class, &src_template);
 
   gst_element_class_set_static_metadata (element_class,
@@ -1290,9 +1307,8 @@ gst_adecswitch_init (GstAdecSwitch * self)
    * before the first CAPS event names a family. decodebin3 only queries
    * accept-caps and links these pads before then, and the query function below
    * answers from the template, so no target is needed yet. */
-  tmpl = gst_static_pad_template_get (&sink_template);
+  tmpl = gst_element_class_get_pad_template (GST_ELEMENT_GET_CLASS (self), "sink");
   self->sinkpad = gst_ghost_pad_new_no_target_from_template ("sink", tmpl);
-  gst_object_unref (tmpl);
   gst_pad_set_query_function (self->sinkpad, gst_adecswitch_sink_query);
   gst_pad_add_probe (self->sinkpad,
       GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM | GST_PAD_PROBE_TYPE_BUFFER,

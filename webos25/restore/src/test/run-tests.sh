@@ -297,9 +297,13 @@ if [ "$(uname -s)" = Linux ] && pkg-config --exists gstreamer-1.0 2>/dev/null; t
       -DVERSION='"test"' -DPACKAGE='"test"' \
       -DGST_PACKAGE_NAME='"test"' -DGST_PACKAGE_ORIGIN='"test"' \
       -DLGROUTE_RUN="\"$WORK/adecswitch\"" -DMULTICH_MARKER="\"$WORK/adecswitch/multich\"" \
+      -DTRUEHD_ONLY_MARKER="\"$WORK/truehd-only\"" \
       -o "$WORK/test-adecswitch-fallback" "$HERE/test-adecswitch-fallback.c" \
       "$HERE/../lgroute-control.c" $(pkg-config --cflags --libs gstreamer-1.0)
   G_DEBUG=fatal-warnings "$WORK/test-adecswitch-fallback"
+  : > "$WORK/truehd-only"
+  G_DEBUG=fatal-warnings "$WORK/test-adecswitch-fallback"
+  rm -f "$WORK/truehd-only"
   $CC -std=c11 -O2 -Wall -Wextra -Werror \
       -o "$WORK/test-lgroute" "$HERE/test-lgroute.c" \
       $(pkg-config --cflags --libs gstreamer-1.0)

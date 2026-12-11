@@ -145,7 +145,7 @@ EXPECT_GST=1.24
 #      [sw_decoder], so it is ranked in LG's playbin3 pipelines only. Enable writes
 #      that file, so this stamp asks for one Enable after the update.
 #   76 rx-plays-dtshd: the watcher writes no decode-dts (issue #71).
-W25_GATE_VERSION=76
+W25_GATE_VERSION=77
 FP=/var/lib/webosbrew/dts25/stock.fp
 # Where the installed copy of THIS script lives, and the boot hook that symlinks
 # to it. Named here, in the shared block, so the read-only probe can fingerprint
@@ -166,6 +166,8 @@ P7_DV=/run/dts25/p7-dv
 # CORE payload -- without any of these there is no DTS, no TrueHD, and no
 # switching bin, so a missing one means "do not bind anything".
 MYDTS=/var/lib/webosbrew/dts25/libgstdtsdec.so
+# Experimental CLI profile: the same persistent marker is read by both plugins.
+w25_truehd_only() { [ -f /var/lib/webosbrew/dts25/truehd-only ]; }
 MYLIBAV=/var/lib/webosbrew/truehd/libgstlibav.so
 # adecswitch (track A): a GstBin (compiled rank 320) fronting Dolby/TrueHD/DTS
 # caps so decodebin3 keeps one bin across a same-family stream switch instead of
@@ -733,6 +735,9 @@ w25_loader_ok() {
   fi
   for so in "$MYDTS" "$MYLIBAV" "$MYSWITCH" "$MYISO" "$MYTSD" "$MYMKV" "$MYPSD"; do
     [ -f "$so" ] || continue
+    if w25_truehd_only; then
+      case "$so" in "$MYISO"|"$MYTSD"|"$MYMKV"|"$MYPSD") continue ;; esac
+    fi
     n=$(LD_LIBRARY_PATH="$MYLIBS" LD_TRACE_LOADED_OBJECTS=1 "$LD_SO" "$so" 2>&1 | grep -c "not found")
     if [ "$n" != 0 ]; then LOADER_MISS="$so has $n unresolved dependencies on this TV"; return 1; fi
   done
@@ -772,7 +777,12 @@ w25_reg_is_ours() { [ -f "$REG" ] && grep -q "/var/lib/webosbrew" "$REG" 2>/dev/
 w25_reg_has_all() {
   REG_MISS=
   REG_P7_MISS=0
-  for e in dtsdec avdec_truehd adecswitch qtdemux tsdemux matroskademux; do
+  if w25_truehd_only; then
+    required="truehdmat avdec_truehd adecswitch qtdemux tsdemux matroskademux"
+  else
+    required="dtsdec avdec_truehd adecswitch qtdemux tsdemux matroskademux"
+  fi
+  for e in $required; do
     GST_REGISTRY_1_0="$1" GST_REGISTRY_UPDATE=no GST_REGISTRY_FORK=no /usr/bin/gst-inspect-1.0 "$e" >/dev/null 2>&1 || { REG_MISS=$e; return 1; }
   done
   # The .vob demuxer is optional: held to the same proof only while our bind is live.
@@ -1162,6 +1172,7 @@ w25_appdts_target() {
   esac
 }
 w25_appdts_apply() {
+  w25_truehd_only && return 0
   [ -n "${W25_NO_APPDTS:-}" ] && return 0
   [ -f "$APPDTS_FLAG" ] || return 0
   CUR=$(w25_edid_get)
@@ -1442,6 +1453,14 @@ esac
 #     bootmode-normal-boot-done only goes active at ~45s (measured on a C5).
 #     Bounded, and it applies anyway if the signal never arrives.
 w25_appdts_start() {
+  if w25_truehd_only; then
+    # Undo our previous app-DTS override if present; keep the user's opt-in
+    # marker for a later return to the full profile.
+    if [ -f "$APPDTS_FLAG" ] || grep -q libedidaudio "$EIM_ENV" 2>/dev/null; then
+      w25_appdts_off
+    fi
+    return 0
+  fi
   [ -n "${W25_NO_APPDTS:-}" ] && return 0
   [ -f "$APPDTS_FLAG" ] || return 0
   ( w25_wait_boot; w25_appdts_apply ) </dev/null >/dev/null 2>&1 &
@@ -1455,6 +1474,18 @@ w25_kmod_start --no-block
 #         signals Dolby Vision profile 7. Bound BEFORE the regen below so the
 #         registry picks them up at their normal path.
 rm -f "$P7_DV"
+if w25_truehd_only; then
+  # Keep all stock demuxers/parsers in this experiment, including on re-apply.
+  for t in "$LGISO" "$LGTSD" "$LGMKV" "$LGPSD" "$LGPARSE"; do
+    if ! w25_umount "$t"; then
+      w25_stand_down
+      echo "REFUSED=pipeline"
+      echo "REASON=could not detach $t for TrueHD-only mode"
+      exit 0
+    fi
+  done
+  w25_log "TrueHD-only: stock demuxers and parser"
+else
 [ -f "$MYISO" ] && ! grep -q " $LGISO " /proc/mounts 2>/dev/null && mount -n --bind -o ro "$MYISO" "$LGISO" 2>>$LOG
 [ -f "$MYTSD" ] && ! grep -q " $LGTSD " /proc/mounts 2>/dev/null && mount -n --bind -o ro "$MYTSD" "$LGTSD" 2>>$LOG
 [ -f "$MYMKV" ] && ! grep -q " $LGMKV " /proc/mounts 2>/dev/null && mount -n --bind -o ro "$MYMKV" "$LGMKV" 2>>$LOG
@@ -1471,6 +1502,7 @@ elif [ "$(w25_bound "$LGPARSE")" = 1 ] && ! w25_umount "$LGPARSE"; then
   echo "REASON=could not detach the inactive P7 parser override"
   exit 0
 fi
+fi # full profile
 # --- APPLY 3) regenerate the media registry (fresh) with dtsdec + our libav, then write it to the media path.
 #    Bounded by `timeout` and scanned in-process (GST_REGISTRY_FORK=no) so a hang can't trip HBC
 #    failsafe and no gst-plugin-scanner child lingers past the timeout.
@@ -1500,7 +1532,11 @@ w25_prove_registry() {
 REG_RESTORE=
 if w25_prove_registry; then
   if cp -f "$REG_TMP" "$REG" 2>>"$LOG"; then
-    echo "registry updated (dtsdec+avdec_truehd+adecswitch+qtdemux+tsdemux+matroskademux)" >>"$LOG"
+    if w25_truehd_only; then
+      w25_log "registry updated (TrueHD-only)"
+    else
+      echo "registry updated (dtsdec+avdec_truehd+adecswitch+qtdemux+tsdemux+matroskademux)" >>"$LOG"
+    fi
     w25_refresh_media_workers
     if [ "$(w25_bound "$LGPARSE")" = 1 ] && mkdir -p "${P7_DV%/*}" && : > "$P7_DV"; then
       w25_log "P7 plays as Dolby Vision through our parser"
