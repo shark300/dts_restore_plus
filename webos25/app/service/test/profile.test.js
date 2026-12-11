@@ -200,7 +200,7 @@ function appDtsShell(stock, live, extra) {
         "}",
         oneLine("w25_luna"), initFn("w25_edid_get"), initFn("w25_edid_set"), oneLine("w25_edid_stock"),
         initFn("w25_hdmi_hook_on"), initFn("w25_hdmi_hook_off"), assignment("HDMI_NOTE"),
-        initFn("w25_truehd_only"), initFn("w25_appdts_report"), initFn("w25_appdts_target"), initFn("w25_appdts_apply"), initFn("w25_appdts_off"),
+        'w25_truehd_only() { [ "${TRUEHD_ONLY:-0}" = 1 ]; }', initFn("w25_appdts_report"), initFn("w25_appdts_target"), initFn("w25_appdts_apply"), initFn("w25_appdts_off"),
         extra || "", cmd, "cat " + path.join(dir, "last") + " 2>/dev/null; exit 0"
       ].join("\n"));
       assert.strictEqual(r.status, 0, r.stderr);
@@ -556,7 +556,7 @@ test("registry publication must succeed before the boot hook reports APPLIED", f
     'w25_stock_registry() { event restore; [ "$RESTORE_OK" = 1 ] && printf stock > "$REG"; }',
     // Simulate a write that truncates the old cache before failing.
     'cp() { event copy; : > "$REG"; [ "$COPY_OK" = 1 ] && command cp "$@"; }',
-    initFn("w25_truehd_only"),
+    'w25_truehd_only() { [ "${TRUEHD_ONLY:-0}" = 1 ]; }',
     initFn("w25_stand_down"),
     publish[0]
   ].join("\n");
