@@ -200,7 +200,7 @@ function appDtsShell(stock, live, extra) {
         "}",
         oneLine("w25_luna"), initFn("w25_edid_get"), initFn("w25_edid_set"), oneLine("w25_edid_stock"),
         initFn("w25_hdmi_hook_on"), initFn("w25_hdmi_hook_off"), assignment("HDMI_NOTE"),
-        initFn("w25_appdts_report"), initFn("w25_appdts_target"), initFn("w25_appdts_apply"), initFn("w25_appdts_off"),
+        initFn("w25_truehd_only"), initFn("w25_appdts_report"), initFn("w25_appdts_target"), initFn("w25_appdts_apply"), initFn("w25_appdts_off"),
         extra || "", cmd, "cat " + path.join(dir, "last") + " 2>/dev/null; exit 0"
       ].join("\n"));
       assert.strictEqual(r.status, 0, r.stderr);
@@ -431,6 +431,7 @@ test("registry proof loads every factory from the bound video parser and only re
     '  [ "$1" != "$FOREIGN" ] || filename=/mnt/lg/res/lglib/gstreamer-1.0/libgstvideoparsersbad.so',
     '  printf "Plugin Details:\\n  Filename                 %s\\n" "$filename"',
     '}',
+    'w25_truehd_only() { [ "$TRUEHD_ONLY" = 1 ]; }',
     initFn("w25_reg_has_all").replaceAll("/usr/bin/gst-inspect-1.0", "inspect"),
     initFn("w25_scan_registry"),
     initFn("w25_prove_registry"),
@@ -442,7 +443,7 @@ test("registry proof loads every factory from the bound video parser and only re
     var env = {
       EVENTS: events, LOG: path.join(dir, "log"), REG_TMP: path.join(dir, "registry"),
       PARSER_BOUND: "1", PS_BOUND: "0", DETACH_OK: "1", MISSING: "", FOREIGN: "",
-      CLEAR_CACHE: "1", BOUND_SCAN: "ok", STOCK_SCAN: "ok"
+      CLEAR_CACHE: "1", BOUND_SCAN: "ok", STOCK_SCAN: "ok", TRUEHD_ONLY: "0"
     };
     write(env.REG_TMP, "stale registry cache");
     var run = sh(script, Object.assign(env, overrides));
@@ -462,6 +463,8 @@ test("registry proof loads every factory from the bound video parser and only re
   try {
     check({}, "0:", ["scan 1"].concat(core, parsers));
     check({ PARSER_BOUND: "0" }, "0:", ["scan 0"].concat(core));
+    check({ PARSER_BOUND: "0", TRUEHD_ONLY: "1" }, "0:", ["scan 0", "truehdmat"].concat(core.slice(1)));
+    check({ PARSER_BOUND: "0", TRUEHD_ONLY: "1", MISSING: "truehdmat" }, "1:truehdmat", ["scan 0", "truehdmat"]);
     check({ MISSING: "qtdemux" }, "1:qtdemux", ["scan 1"].concat(core.slice(0, 4)));
     check({ PS_BOUND: "1", MISSING: "mpegpsdemux" }, "1:mpegpsdemux", ["scan 1"].concat(core, "mpegpsdemux"));
     check({ MISSING: "av1parse" }, "0:", fallback("av1parse", parsers));
@@ -553,6 +556,7 @@ test("registry publication must succeed before the boot hook reports APPLIED", f
     'w25_stock_registry() { event restore; [ "$RESTORE_OK" = 1 ] && printf stock > "$REG"; }',
     // Simulate a write that truncates the old cache before failing.
     'cp() { event copy; : > "$REG"; [ "$COPY_OK" = 1 ] && command cp "$@"; }',
+    initFn("w25_truehd_only"),
     initFn("w25_stand_down"),
     publish[0]
   ].join("\n");
