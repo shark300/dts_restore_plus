@@ -69,14 +69,31 @@ async function render(status, homeNav, opts) {
       if (sel !== ".screen__body--settings" || !opts.settingsLayout) return null;
       return settingsBody;
     },
-    createElement: element,
+    createElement: function (tag) {
+      var el = element(tag);
+      if (tag === "video") {
+        if (opts.warmUp && opts.warmUp.createFails) throw new Error("video unavailable");
+        if (opts.warmUp && opts.warmUp.cleanupFails) el.load = function () { throw new Error("load failed"); };
+        el.removed = 0;
+        el.remove = function () { el.removed++; };
+        el.removeAttribute = function () { el.src = ""; };
+        el.play = function () {
+          if (!opts.warmUp) { el.onended(); return; }
+          opts.warmUp.video = el;
+          return new Promise(function (_resolve, reject) { opts.warmUp.reject = reject; });
+        };
+      }
+      return el;
+    },
+    removeEventListener: function () {},
     addEventListener: function (type, fn, capture) {
       if (type === "click" && capture) docClick.push(fn);
       if (type === "keydown") docKey.push(fn);
     }
   };
   var sandbox = { document: document, console: console, setTimeout: setTimeout, clearTimeout: clearTimeout,
-    setInterval: function () { return 0; }, clearInterval: function () {}, addEventListener: function () {} };
+    setInterval: function () { return 0; }, clearInterval: function () {},
+    addEventListener: function () {}, removeEventListener: function () {} };
   sandbox.window = sandbox;
   if (opts.store) {
     sandbox.localStorage = {
@@ -131,6 +148,54 @@ async function press(page, id) {
   await settle();
 }
 function serviceCalls(page) { return page.calls.filter(function (c) { return !/^(status|getMakeupGain|checkUpdate) /.test(c); }); }
+
+test("media warm-up is silent, blocks early presses and cleans up once", async function () {
+  var warmUp = {};
+  var live = Object.assign({}, fx("w25-c5"), {
+    passthroughRequested: true, passthroughHdRequested: true,
+    passthroughOutput: "external_arc passThrough", passthroughToReceiver: true, passthroughHdReady: true
+  });
+  var cached = Object.assign({}, live, { passthroughOutput: "external_arc auto", passthroughHdReady: false });
+  var page = await render(live, [], { warmUp: warmUp, store: { "dtsenabler.lastStatus": JSON.stringify(cached) } });
+  var v = warmUp.video;
+  assert.ok(!page.calls.includes("status {}"));
+  assert.ok(page.calls.includes("getMakeupGain {}"));
+  assert.strictEqual(page.els.rxCheckValue2.textContent, "Auto. Set it to Pass Through");
+  assert.strictEqual(v.src, "startup.mp4");
+  assert.strictEqual(v.muted, true);
+  assert.strictEqual(v.volume, 0);
+  await press(page, "btnCheck");
+  assert.deepStrictEqual(serviceCalls(page), []);
+  var cleanup = v.onended;
+  cleanup();
+  cleanup();
+  assert.strictEqual(v.removed, 1);
+  assert.strictEqual(v.src, "");
+  await settle();
+  assert.strictEqual(page.calls.filter(function (c) { return c === "status {}"; }).length, 1);
+  assert.strictEqual(page.els.rxCheckValue2.textContent, "Pass Through");
+  await press(page, "btnCheck");
+  assert.deepStrictEqual(serviceCalls(page), ["test {}"]);
+});
+
+test("media warm-up errors release the player and leave the app usable", async function () {
+  for (var failure of ["error", "reject", "cleanup", "create"]) {
+    var warmUp = { cleanupFails: failure === "cleanup", createFails: failure === "create" };
+    var page = await render(fx("w25-c5"), [], { warmUp: warmUp });
+    if (!warmUp.createFails) {
+      assert.ok(!page.calls.includes("status {}"));
+      if (failure === "reject") warmUp.reject(new Error("play failed"));
+      else if (failure === "cleanup") warmUp.video.onended();
+      else warmUp.video.onerror();
+      await settle();
+      assert.strictEqual(warmUp.video.removed, 1);
+      assert.strictEqual(warmUp.video.src, "");
+    }
+    assert.strictEqual(page.calls.filter(function (c) { return c === "status {}"; }).length, 1);
+    await press(page, "btnCheck");
+    assert.deepStrictEqual(serviceCalls(page), ["test {}"]);
+  }
+});
 
 test("every id the app looks up is in the page", function () {
   var src = fs.readFileSync(path.join(APPDIR, "js", "app.js"), "utf8");

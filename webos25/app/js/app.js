@@ -1466,6 +1466,46 @@
     x.send();
   }
 
+  // Let webOS apply the media audio settings before the first codec test.
+  function warmUpMedia() {
+    return new Promise(function (resolve) {
+      var v = document.createElement("video");
+      var timer;
+      function cleanup() {
+        if (!v) return;
+        var player = v;
+        v = null;
+        try {
+          clearTimeout(timer);
+          document.removeEventListener("visibilitychange", onVisibility);
+          window.removeEventListener("pagehide", cleanup);
+          player.onended = player.onerror = null;
+          player.pause();
+          player.removeAttribute("src");
+          player.load();
+        } catch (e) { /* best effort */ }
+        try { player.remove(); } catch (e) { /* best effort */ }
+        finally { resolve(); }
+      }
+      function onVisibility() { if (document.hidden) cleanup(); }
+      try {
+        v.muted = true;
+        v.volume = 0;
+        v.playsInline = true;
+        v.setAttribute("aria-hidden", "true");
+        v.style.cssText = "position:absolute;width:1px;height:1px;opacity:0;pointer-events:none";
+        document.body.appendChild(v);
+        timer = setTimeout(cleanup, 5000);
+        document.addEventListener("visibilitychange", onVisibility);
+        window.addEventListener("pagehide", cleanup);
+        v.onended = v.onerror = cleanup;
+        v.src = "startup.mp4";
+        var p = v.play();
+        if (p && typeof p.catch === "function") p.catch(cleanup);
+      } catch (e) { cleanup(); }
+    });
+  }
+
   function init() {
     $("btnEnable").addEventListener("click", doEnable);
     $("btnDisable").addEventListener("click", doDisable);
@@ -1617,7 +1657,9 @@
     if (cached) renderStatus(cached);
     var start = homeStart();
     setFocus(start);
-    refreshStatus().then(function () {
+    warmUpMedia().catch(function (e) {
+      console.warn("Media warm-up failed:", e);
+    }).then(refreshStatus).then(function () {
       if (start.classList.contains("is-focused")) setFocus(homeStart());
       return checkUpdate();
     });
