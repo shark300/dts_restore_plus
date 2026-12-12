@@ -839,6 +839,7 @@
 
   // Opening a screen remembers the button that did it, so Back can put the focus there again.
   function openScreen(name, opener) {
+    stopWarmUp();
     if (screen !== name) trail.push({ screen: screen, opener: opener || currentFocus });
     showScreen(name);
   }
@@ -1466,6 +1467,33 @@
     x.send();
   }
 
+  // Warm up LG's media audio context before the first codec test.
+  var stopWarmUp = function () {};
+  function warmUpMedia() {
+    var v = document.createElement("video");
+    v.muted = true;
+    v.volume = 0;
+    v.playsInline = true;
+    v.setAttribute("aria-hidden", "true");
+    v.style.cssText = "position:absolute;width:1px;height:1px;opacity:0;pointer-events:none";
+    document.body.appendChild(v);
+    var timer = setTimeout(cleanup, 5000);
+    function cleanup() {
+      clearTimeout(timer);
+      v.onended = v.onerror = null;
+      v.pause();
+      v.removeAttribute("src");
+      v.load();
+      v.remove();
+      stopWarmUp = function () {};
+    }
+    stopWarmUp = cleanup;
+    v.onended = v.onerror = cleanup;
+    v.src = "startup.mp4";
+    var p = v.play();
+    if (p && typeof p.catch === "function") p.catch(cleanup);
+  }
+
   function init() {
     $("btnEnable").addEventListener("click", doEnable);
     $("btnDisable").addEventListener("click", doDisable);
@@ -1581,6 +1609,7 @@
     });
     // Don't leave ~1 MB of rendered wav in the app directory after we're gone.
     window.addEventListener("pagehide", function () {
+      stopWarmUp();
       callService("abCleanup", {}).catch(function () { /* best effort */ });
     });
 
@@ -1623,6 +1652,7 @@
     });
     loadGain();
     loadVersion();
+    warmUpMedia();
   }
 
   if (document.readyState === "loading") {
