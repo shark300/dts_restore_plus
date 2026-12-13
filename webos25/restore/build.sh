@@ -9,7 +9,7 @@
 #
 # What this produces in webos25/restore/out/:
 #   - libgstdtsdec.so   the patched decoder plugin (armel soft-float), with
-#                       FFmpeg n4.4.4's dca decoder and spdif muxer linked in
+#                       FFmpeg n6.1.7's dca decoder and spdif muxer linked in
 #                       statically
 #   - lgroute-control  named ALSA mixer validation/recovery helper
 #
@@ -69,10 +69,10 @@ RUN SNAPSHOT=20250601T000000Z \
       libglib2.0-dev:armel \
  && rm -rf /var/lib/apt/lists/*
 
-# Static FFmpeg with only the dca decoder. Same tag and the same no-asm
-# soft-float settings as build-truehd.sh's shared build.
+# Static FFmpeg with only the dca decoder and spdif muxer. Keep the same
+# no-asm soft-float settings as build-truehd.sh's shared build.
 # The configure line, prefix included, is embedded in the binary: keep /tmp/ffdca.
-RUN git clone -q --depth 1 -b n4.4.4 https://git.ffmpeg.org/ffmpeg.git /tmp/ffmpeg \
+RUN git clone -q --depth 1 -b n6.1.7 https://git.ffmpeg.org/ffmpeg.git /tmp/ffmpeg \
  && cd /tmp/ffmpeg && ./configure --cross-prefix=arm-linux-gnueabi- \
       --enable-cross-compile --arch=arm --target-os=linux --prefix=/tmp/ffdca \
       --disable-everything --enable-decoder=dca --enable-muxer=spdif \
@@ -81,9 +81,9 @@ RUN git clone -q --depth 1 -b n4.4.4 https://git.ffmpeg.org/ffmpeg.git /tmp/ffmp
       --disable-network --disable-programs --disable-doc --disable-autodetect \
       --disable-pthreads --disable-asm \
       --enable-static --disable-shared --enable-pic >/dev/null \
- && { grep -q "CONFIG_DCA_DECODER 1" config.h \
+ && { grep -q "CONFIG_DCA_DECODER 1" config_components.h \
       || { echo "ERROR: FFmpeg configured without the dca decoder"; exit 1; }; } \
- && { grep -q "CONFIG_SPDIF_MUXER 1" config.h \
+ && { grep -q "CONFIG_SPDIF_MUXER 1" config_components.h \
       || { echo "ERROR: FFmpeg configured without the spdif muxer"; exit 1; }; } \
  && make -j"$(nproc)" install >/dev/null \
  && rm -rf /tmp/ffmpeg

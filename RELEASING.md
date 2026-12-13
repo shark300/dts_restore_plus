@@ -72,7 +72,7 @@ Never edit a generated `payload/**` binary.
   `build-edid.sh`, `build-ts114.sh`, `build-gst116.sh`, `build-4.4.sh` (and `src/lgroute-4.4.c`, `src/lgroute-4.4.h`,
   `src/compat-4.4.h`, `src/gstdtsddp.c`, `src/eac3-silence.h`)
   (toolchain, flags, pinned sources, ABI — for `build.sh` that includes the ffmpeg
-  `n4.4.4` tag, its configure flags and the pinned Debian snapshot)
+  `n6.1.7` tag, its configure flags and the pinned Debian snapshot)
 - the kernel module in `webos25/kmod/`: `core/`, `platform/`, `target/`, `earc_route_brk.c`,
   `build.sh`, `build.py`. Rebuild with `webos25/kmod/build.sh` (see its
   README), copy `out/earc_route-*.ko` into `webos25/restore/kmod-out/`, and run the

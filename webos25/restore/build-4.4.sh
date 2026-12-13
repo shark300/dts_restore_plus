@@ -35,7 +35,7 @@ RUN SNAPSHOT=20240101T000000Z \
       gcc-arm-linux-gnueabi pkg-config git ca-certificates make \
       libgstreamer1.0-dev:armel libgstreamer-plugins-base1.0-dev:armel libglib2.0-dev:armel \
  && rm -rf /var/lib/apt/lists/*
-# Same static FFmpeg as build.sh: the dca decoder and the spdif muxer only.
+# Static FFmpeg n4.4.4: the dca decoder and the spdif muxer only, as in build.sh.
 RUN git clone -q --depth 1 -b n4.4.4 https://git.ffmpeg.org/ffmpeg.git /tmp/ffmpeg \
  && cd /tmp/ffmpeg && ./configure --cross-prefix=arm-linux-gnueabi- \
       --enable-cross-compile --arch=arm --target-os=linux --prefix=/tmp/ffdca \
