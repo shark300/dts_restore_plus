@@ -68,8 +68,8 @@
  * contract. The DSP math lives in the self-contained "DRC CORE" block below;
  * the TrueHD decoder (ffmpeg mlpdec.c) carries a byte-for-byte port of it.
  *
- * 4. The decode backend is FFmpeg's dca decoder (libavcodec n4.4.4, linked
- *    statically by build.sh) instead of libdca, and parse() frames the core
+ * 4. The decode backend is FFmpeg's dca decoder (libavcodec, linked
+ *    statically by the build script) instead of libdca, and parse() frames the core
  *    AND the DTS-HD extension substream (EXSS) that follows it.
  *
  * WHY: libdca decodes only the lossy 5.1 core; the EXSS bytes were dropped as

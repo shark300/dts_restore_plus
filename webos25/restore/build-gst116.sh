@@ -18,7 +18,7 @@
 #     GST_PLUGIN_DEFINE version (1.16) matches the TV's core. A 1.18+ header
 #     set would make the TV's 1.16 core reject the plugin.
 #   - FFmpeg n4.4.4, dca decoder only, static and --exclude-libs (no exported
-#     av_* symbols), the same tag and soft-float no-asm settings as build.sh.
+#     av_* symbols), the same soft-float no-asm settings as build.sh.
 #     truehddec links a second build of it with the truehd and mlp decoders
 #     only, so libgstdtsdec.so stays the binary C1 testers ran.
 #

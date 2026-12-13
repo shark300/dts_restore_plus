@@ -14,7 +14,7 @@ here relicenses anything. The full texts are alongside this file: [`LGPL-2.1.txt
 | `payload/webos25-demux/libgstvideoparsersbad.so` | LGPL-2.1-or-later | gst-plugins-bad, Dolby Vision profile 7 RPU normalization built by `restore/build-demux.sh` and `restore/patch-p7-rpu-state.py`. Uses the TV's installed RPU library. |
 | `payload/webos25-truehd/libgstlibav.so` | LGPL-2.1-or-later | gst-libav; built by `restore/build-truehd.sh` |
 | `libavcodec.so.58`, `libavformat.so.58`, `libavfilter.so.7`, `libavutil.so.56`, `libswresample.so.3` | LGPL-2.1-or-later | ffmpeg 4.4, configured **without** `--enable-gpl` and **without** `--enable-version3`, with a make-up-gain/DRC patch to `libavcodec/mlpdec.c`; built by `restore/build-truehd.sh` |
-| `payload/webos25/libgstdtsdec.so` | LGPL-2.1-or-later | gst-plugins-bad `ext/dts` plugin with ffmpeg n4.4.4's `dca` decoder linked in statically (ffmpeg configured **without** `--enable-gpl`, `--enable-version3` or `--enable-nonfree`); built by `restore/build.sh` |
+| `payload/webos25/libgstdtsdec.so` | LGPL-2.1-or-later | gst-plugins-bad `ext/dts` plugin with ffmpeg n6.1.7's `dca` decoder linked in statically (ffmpeg configured **without** `--enable-gpl`, `--enable-version3` or `--enable-nonfree`); built by `restore/build.sh` |
 | `payload/c1/libgstdtsdec.so` (CLI: `gst116-out/`) | LGPL-2.1-or-later | dtsdec for GStreamer 1.16 (OLED C1/G1) with ffmpeg n4.4.4's `dca` decoder linked in statically (ffmpeg configured **without** `--enable-gpl`, `--enable-version3` or `--enable-nonfree`); source `restore/src/gst116/gstdtsdec116.c`, built by `restore/build-gst116.sh` |
 | `payload/cx/libgstmatroska.so`, `libgstisomp4.so`, `libgstisomp4_1_8.so` | LGPL-2.1-or-later | legacy LG GStreamer 1.14.4 gst-plugins-good payload tracked in root `gst/`; DTS demux restored, with the inherited Matroska Dolby Vision changes |
 | `payload/cx/libgstlibav.so` | LGPL-2.1-or-later | legacy LG GStreamer 1.14.4 gst-libav payload tracked in root `gst/`; dca decode with the inherited forced stereo-integer downmix |
@@ -40,9 +40,11 @@ that repository alone. The kernel module's source and its build script are in `w
 from the tracked root `gst/` artifacts; their per-file LG GStreamer 1.14.4 provenance and source
 repositories are documented in the root `README.md` and `webos25/app/payload/cx/README`.
 
-ffmpeg is not vendored: `build.sh` and `build-truehd.sh` fetch the pinned `n4.4.4` tag from
-https://git.ffmpeg.org/ffmpeg.git (`build.sh` builds it unpatched). That source is part of this
-offer: request it via the repository above and it will be provided.
+ffmpeg is not vendored: `build.sh` fetches the pinned `n6.1.7` tag and builds it unpatched;
+`build-truehd.sh` and `build-4.4.sh` fetch the pinned `n4.4.4` tag. All three fetch from
+https://git.ffmpeg.org/ffmpeg.git. `build-gst116.sh` fetches `n4.4.4` at its pinned commit
+from https://github.com/FFmpeg/FFmpeg.git. That source is part of this offer: request it via
+the repository above and it will be provided.
 
 This offer is valid for at least three years from the last distribution of this package. If you received this package without access to that repository, request the corresponding
 source by opening an issue there, or contact the distributor who gave you the package.

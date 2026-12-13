@@ -9,7 +9,7 @@ packaging the .ipk:
     payload/webos25/libgstdtsdec.so     patched dtsdec (gst-plugins-bad 1.22,
                                         sink caps widened to also accept
                                         audio/x-unknown, codec-id=A_DTS), with
-                                        FFmpeg n4.4.4's dca decoder linked in
+                                        FFmpeg n6.1.7's dca decoder linked in
                                         statically (DTS core, DTS-HD MA/HRA,
                                         DTS Express; up to 7.1, S32LE)
     payload/webos25/libgstadecswitch.so same-family stream-switch bin
