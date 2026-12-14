@@ -123,6 +123,8 @@ struct _GstDtsDec {
   LgRoute        hd_route;
   guint64        hd_silence;
   gchar         *stream_id;	/* upstream track, to spot a track switch */
+  struct DtsxToastProbe *dtsx_toast; /* optional presentation-only probe */
+  gboolean       dtsx_checked, dtsx_payload;
 
   struct AVCodecContext *avctx;
   struct AVFrame *frame;

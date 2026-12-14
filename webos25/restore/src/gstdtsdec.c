@@ -121,6 +121,7 @@
 #include "gstdtsdec.h"
 #include "dtsdec-track.h"
 #include "truehd-atmos.h"
+#include "dtsx-toast-probe.h"
 
 /* webOS: LG's audiosink accepts only integer PCM (no F32/F64). Every FFmpeg
  * output format is converted to float per DRC block, then to S32LE
@@ -1057,6 +1058,13 @@ gst_dtsdec_start (GstAudioDecoder * dec)
 static void gst_dtsdec_hd_close (GstDtsDec * dts);
 static void gst_dtsdec_hd_stop (GstDtsDec * dts, gboolean decide);
 
+static void
+gst_dtsdec_clear_toast (GstDtsDec *dts)
+{
+  g_clear_pointer (&dts->dtsx_toast, dtsx_probe_free);
+  dts->dtsx_checked = dts->dtsx_payload = FALSE;
+}
+
 /* LG tears the renderer down after EOS; carrier feeding or mixer writes past it crash dsp2. */
 static gboolean
 gst_dtsdec_sink_event (GstAudioDecoder * dec, GstEvent * event)
@@ -1075,8 +1083,10 @@ gst_dtsdec_sink_event (GstAudioDecoder * dec, GstEvent * event)
       gst_dtsdec_hd_stop (dts, TRUE);
       lgroute_init (&dts->hd_route, GST_ELEMENT (dts));
     }
-    if (g_strcmp0 (dts->stream_id, id))
+    if (g_strcmp0 (dts->stream_id, id)) {
+      gst_dtsdec_clear_toast (dts);
       dts->hd_route.replay = FALSE;
+    }
     g_free (dts->stream_id);
     dts->stream_id = g_strdup (id);
   }
@@ -1679,6 +1689,7 @@ dts_sound_output_is_receiver (void)
 static void
 gst_dtsdec_hd_close (GstDtsDec * dts)
 {
+  gst_dtsdec_clear_toast (dts);
   avformat_free_context (dts->spdif);
   dts->spdif = NULL;
   lgroute_disarm (&dts->hd_route);
@@ -1770,6 +1781,7 @@ gst_dtsdec_hd_burst (GstDtsDec * dts, const guint8 * d, gsize size)
   gint len = 0;
   gboolean rejected;
 
+  dts->dtsx_payload = FALSE;
   if (dts->pt_output_ok && avio_open_dyn_buf (&dts->spdif->pb) >= 0) {
     pkt->data = (guint8 *) d;
     pkt->size = (int) size;
@@ -1793,6 +1805,15 @@ gst_dtsdec_hd_burst (GstDtsDec * dts, const guint8 * d, gsize size)
     }
   }
   if (len > 0) {
+    /* Probe during lead-in; publish only after non-silent whole-frame output. */
+    if (dts->hd_route.native_es && len > DTS_HD_LEN_OFFSET + 1) {
+      if (!dts->dtsx_checked) {
+        dts->dtsx_checked = TRUE;
+        dts->dtsx_toast = dtsx_probe_new ();
+      }
+      dtsx_probe_feed (dts->dtsx_toast, d, size);
+      dts->dtsx_payload = dts->hd_silence >= 96000;
+    }
     dts->pt_period = len;
     outbuf = gst_buffer_new_wrapped_full (0, data, len, 0, len, data, av_free);
   } else {
@@ -1953,7 +1974,19 @@ gst_dtsdec_handle_frame (GstAudioDecoder * bdec, GstBuffer * buffer)
 
     if (outbuf) {
       gst_buffer_unmap (buffer, &map);
-      return gst_audio_decoder_finish_frame (bdec, outbuf, 1);
+      result = gst_audio_decoder_finish_frame (bdec, outbuf, 1);
+      if (dts->dtsx_toast) {
+        if (result == GST_FLOW_OK && dts->pt_hd && dts->pt_output_ok
+            && dts->dtsx_payload && dts->hd_route.native_es
+            && dts->hd_route.unmixed && !dts->hd_route.failed
+            && !dts->hd_route.slow_windows) {
+          if (dtsx_probe_publish (dts->dtsx_toast))
+            lgroute_log ("dts: DTS:X presentation lease");
+        } else {
+          dtsx_probe_withdraw (dts->dtsx_toast);
+        }
+      }
+      return result;
     }
     gst_dtsdec_hd_stop (dts, FALSE);
   }
