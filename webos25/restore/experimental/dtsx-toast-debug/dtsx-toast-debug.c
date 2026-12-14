@@ -56,8 +56,13 @@ static void log_line(const char *format, ...)
     if (fd >= 0) {
         if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
             st.st_uid == geteuid() && st.st_nlink == 1 &&
-            !(st.st_mode & 0077) && st.st_size < 1024 * 1024)
-            (void)write(fd, buf, len);
+            !(st.st_mode & 0077) && st.st_size < 1024 * 1024) {
+            ssize_t written;
+            do {
+                written = write(fd, buf, len);
+            } while (written < 0 && errno == EINTR);
+            /* Best-effort logging: do not retry partial writes or other errors. */
+        }
         close(fd);
     }
 done:
