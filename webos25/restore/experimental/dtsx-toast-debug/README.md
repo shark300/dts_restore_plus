@@ -1,6 +1,8 @@
 # DTS:X toast diagnostics (C4 43.21.96)
 
-Diagnostic-only prototype. Tested on a native Linux mock, not yet on webOS.
+Original diagnostic-only prototype. The functional experiment is documented in
+[TOAST.md](TOAST.md); do not load the two preloads together. The original
+preload's timer and notification tracing were also exercised on the C4.
 No routing changes, no injected DTS:X or Atmos flags, no additional timer, no
 C++ object writes. No service configuration changes are included.
 
@@ -67,7 +69,7 @@ return is not a Dolby popup status; a Luna call returning true is not proof
 that the toast was shown. Only notification calls with the stock Dolby icon
 filename are logged; a nonmatching payload is forwarded untouched.
 
-Limitations: no runtime verification on the TV yet; no cancellation trace or
+Limitations: no cancellation trace or
 private C++ popup status inspection; no DTS:X detection or UI change.
 The log is root/service-user-only, limited to approximately 1 MiB and
 contains pipeline IDs and Dolby toast payloads. Delete it before a fresh run
