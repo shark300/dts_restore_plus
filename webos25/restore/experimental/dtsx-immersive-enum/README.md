@@ -59,11 +59,35 @@ On WSL, install Unicorn 2 in a virtual environment:
 Reference result from a separate local C register-machine translation of
 the decoded instructions: 16,384 cases, 49,152 calls, zero NONE/DTSX
 differences, 872 Atmos return-value differences, return values 1, 2, 4.
-The reference is not independent CPU emulation. The Unicorn harness has
-not yet been executed (dependency unavailable in the analysis environment).
+The reference is not independent CPU emulation. The user reported a successful Unicorn run on WSL: 16,384 cases,
+49,152 calls, zero NONE/DTSX mismatches, 872 Atmos return differences,
+and modes [1, 2, 4]. The reported command included --quick, which is
+inconsistent with the reduced matrix in this revision. Treat the output
+as a user-reported run, not verification of this exact script revision.
+The native mock test was independently rerun successfully.
 No ARM build or on-device test has been performed.
 
 The matrix covers eight selected scalar configurations, all combinations
 of ten boolean arguments, and two logging levels. It is not exhaustive
 over all enum values or callers. It does not execute setImmersiveInfo,
 the remaining sound-engine operations, the UMI path, or real hardware.
+
+## Differential setter / DAP dispatcher test
+
+    /tmp/dtsx-enum-venv/bin/python check-immersive-setter.py /path/to/libaudio-adaptation-layer-soundengine.so.1.0.0
+
+Runs the original AalSeBase::setImmersiveInfo (0x6ea4c) and
+_setDAP_SurroundForAtmosContents (0x68fa8). The conversion, mode
+reapplication, PSW, non-Atmos DAP defaults and seven Atmos DAP driver
+calls are mocked at their relocated call boundaries. The test checks
+the initialized/uninitialized paths, DAP enable and mode combinations,
+prior enum values, logging levels, and injected downstream failures.
+It compares return values, call sequence and arguments (excluding
+diagnostic log content), instruction paths, write footprints and
+object state except the intended enum field. The Atmos control must
+change call sequences. The mock is not a real SoundEngine instance.
+
+The setter harness has not yet run under Unicorn in the analysis
+environment. It does not prove equivalence inside the mocked callees
+or actual DSP/eARC behavior. The original mode selector is tested
+separately; no production changes or device deployment are included.
