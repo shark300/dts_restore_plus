@@ -1,0 +1,4 @@
+{
+    global: g_timeout_add; LSCall; LSCallOneReply;
+    local: *;
+};

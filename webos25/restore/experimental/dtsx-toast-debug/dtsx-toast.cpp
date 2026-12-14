@@ -23,8 +23,11 @@
 #define STRING_ABI "ERKNSt7__cxx1112basic_stringIcSt11char_traitsIcESaIcEEE"
 #define MANAGER "_ZN12DolbyManager"
 #define DOLBY_ICON "/etc/palm/audiod/light_toast_icon_dolby.png"
-#define DTS_ICON DTSX_TOAST_DIRECTORY "/dts.png"
-#define COMBINED_ICON DTSX_TOAST_DIRECTORY "/dolby-dts.png"
+#ifndef DTSX_TOAST_ICON_DIRECTORY
+#define DTSX_TOAST_ICON_DIRECTORY "/run/dtsx-toast-icons"
+#endif
+#define DTS_ICON DTSX_TOAST_ICON_DIRECTORY "/dts.png"
+#define COMBINED_ICON DTSX_TOAST_ICON_DIRECTORY "/dolby-dts.png"
 #define TOAST_URI "luna://com.webos.notification/createToast"
 #ifndef DTSX_TOAST_WATCHER
 #define DTSX_TOAST_WATCHER "/run/dts25/sound-output"

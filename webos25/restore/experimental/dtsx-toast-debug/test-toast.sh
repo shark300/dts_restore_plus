@@ -11,7 +11,9 @@ cxx=$(command -v g++)
 flags="-std=c++11 -O2 -Wall -Wextra -Werror"
 "$cxx" $flags -fPIC -shared -o "$tmp/libmock-native.so" mock-native.cpp
 "$cxx" $flags -DDTSX_TOAST_TEST "-DDTSX_TOAST_DIRECTORY=\"$tmp\"" \
+    "-DDTSX_TOAST_ICON_DIRECTORY=\"$tmp\"" \
     "-DDTSX_TOAST_WATCHER=\"$tmp/sound-output\"" -fPIC -shared -fvisibility=hidden \
+    -Wl,--version-script=dtsx-toast.exports \
     -o "$tmp/libdtsx-toast.so" dtsx-toast.cpp -ldl -pthread
 "$cxx" $flags "-DDTSX_TOAST_DIRECTORY=\"$tmp\"" -rdynamic \
     -o "$tmp/mock" test-toast.cpp -L"$tmp" -lmock-native \
