@@ -81,8 +81,8 @@ bool DolbyManager::getNotificationServerStatus() const { return ready; }
 std::string DolbyManager::getDolbyActivePipelineId() { return selected; }
 std::string DolbyManager::getToastPopupMessage(const std::string &text)
 {
-    if (text == "Dolby Atmos via sound bar")
-        return "Dolby Atmos<br><font size=\"1\">hangeszközön keresztül</font>";
+    if (text == "Dolby Vision<br>Dolby Atmos via sound bar")
+        return "Dolby Vision<br>Dolby Atmos<br><font size=\"1\">hangeszközön keresztül</font>";
     return text;
 }
 

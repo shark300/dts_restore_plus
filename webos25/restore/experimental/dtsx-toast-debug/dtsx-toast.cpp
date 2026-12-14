@@ -54,7 +54,6 @@ using Source = int (*)(void *);
 using FdSource = int (*)(int, unsigned, void *);
 static unsigned (*real_timeout)(unsigned, Source, void *);
 static unsigned (*fd_add)(int, unsigned, FdSource, void *);
-static int (*source_remove)(unsigned);
 static Source native_callback;
 static Call real_call, real_one;
 static void *(*manager_instance)();
@@ -74,17 +73,20 @@ static pthread_once_t listener_once = PTHREAD_ONCE_INIT;
 /* GIOCondition values from GLib. All connection state lives on the default
  * main context, as does the native Dolby popup callback. */
 enum { IO_IN = 1, IO_ERR = 8, IO_HUP = 16, IO_NVAL = 32 };
+/* Only one active presentation lease and one pending handshake. Once the
+ * handshake is read, EOF is checked at popup time; no active FD watch or
+ * source cancellation bookkeeping is needed. */
 struct Lease {
-    bool used, ready, attempted;
-    int fd;
-    unsigned source;
-    pid_t pid;
-    char pipeline[DTSX_TOAST_ID_SIZE];
+    int fd = -1;
+    pid_t pid = 0;
+    char pipeline[DTSX_TOAST_ID_SIZE] = {};
+    bool attempted = false;
 };
-static Lease leases[4];
-static Lease *active;
+static Lease active;
+static int pending_fd = -1;
+static pid_t pending_pid;
 struct Popup {
-    Lease *lease;
+    int lease_fd;
     std::string message, vision, icon;
     bool combined, native_seen;
 };
@@ -173,7 +175,6 @@ static void resolve()
         return;
 #define RESOLVE(var, symbol) var = reinterpret_cast<decltype(var)>(dlsym(RTLD_DEFAULT, symbol))
     RESOLVE(fd_add, "g_unix_fd_add");
-    RESOLVE(source_remove, "g_source_remove");
     RESOLVE(native_callback, MANAGER "24_dolbyPopupTimerCallBackEPv");
     RESOLVE(manager_instance, MANAGER "23getDolbyManagerInstanceEv");
     RESOLVE(start_timer, MANAGER "31startDolbyAtmosVisionPopupTimer" STRING_ABI);
@@ -186,7 +187,7 @@ static void resolve()
     RESOLVE(error_free, "LSErrorFree");
     RESOLVE(reply_payload, "LSMessageGetPayload");
 #undef RESOLVE
-    enabled = real_timeout && real_call && real_one && fd_add && source_remove &&
+    enabled = real_timeout && real_call && real_one && fd_add &&
         native_callback && manager_instance && start_timer && popup_status &&
         notification_ready && active_pipeline && format_message && palm_service &&
         error_init && error_free && reply_payload;
@@ -211,11 +212,11 @@ static bool pipeline_matches(pid_t pid, const char *pipeline)
     return false;
 }
 
-static bool lease_live(const Lease *l)
+static bool lease_live(int fd)
 {
-    if (!l || !l->used || !l->ready) return false;
+    if (fd < 0 || fd != active.fd) return false;
     char byte;
-    ssize_t n = recv(l->fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+    ssize_t n = recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
     return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
 }
 
@@ -231,52 +232,48 @@ static bool receiver_selected()
         !strcmp(mode, "passThrough") && kill(static_cast<pid_t>(pid), 0) == 0;
 }
 
-static void drop(Lease *l, bool remove_source)
+static void clear_lease()
 {
-    if (active == l) active = nullptr;
-    if (remove_source && l->source) source_remove(l->source);
-    close(l->fd);
-    *l = Lease{};
+    if (active.fd >= 0) close(active.fd);
+    active = Lease{};
 }
 
-static int client_event(int fd, unsigned condition, void *arg)
+static int client_event(int fd, unsigned condition, void *)
 {
-    Lease *l = static_cast<Lease *>(arg);
-    if (condition & (IO_HUP | IO_ERR | IO_NVAL)) {
-        drop(l, false);
-        return 0;
-    }
     char id[DTSX_TOAST_ID_SIZE] = {};
     ssize_t n = recv(fd, id, sizeof id - 1, MSG_DONTWAIT | MSG_TRUNC);
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return 1;
-    if (l->ready || n <= 0 || n >= static_cast<ssize_t>(sizeof id) ||
-        strlen(id) != static_cast<size_t>(n) || id[strspn(id, DTSX_TOAST_ID_CHARS)] ||
-        !pipeline_matches(l->pid, id)) {
-        drop(l, false);
-        return 0;
-    }
-    try {
-        void *manager = manager_instance();
-        if (!manager || !receiver_selected()) {
-            drop(l, false);
-            return 0;
-        }
-        std::string selected = active_pipeline(manager);
-        if (!selected.empty() && selected != id) {
-            drop(l, false);
-            return 0;
-        }
-        if (active && active != l) drop(active, true);
-        memcpy(l->pipeline, id, static_cast<size_t>(n) + 1);
-        l->ready = true;
-        active = l;
-        log_line("DTS:X lease pipeline=%s; requesting native timer", id);
-        start_timer(manager, std::string(id));
+    if (!(condition & (IO_HUP | IO_ERR | IO_NVAL)) &&
+        n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
         return 1;
-    } catch (...) {
-        drop(l, false);
-        return 0;
+    pending_fd = -1;
+    if (!(condition & (IO_HUP | IO_ERR | IO_NVAL)) &&
+        n > 0 && n < static_cast<ssize_t>(sizeof id) &&
+        strlen(id) == static_cast<size_t>(n) &&
+        !id[strspn(id, DTSX_TOAST_ID_CHARS)] &&
+        pipeline_matches(pending_pid, id) && receiver_selected()) {
+        try {
+            void *manager = manager_instance();
+            if (manager) {
+                std::string selected = active_pipeline(manager);
+                if (selected.empty() || selected == id) {
+                    clear_lease();
+                    active.fd = fd;
+                    active.pid = pending_pid;
+                    memcpy(active.pipeline, id, static_cast<size_t>(n) + 1);
+                    log_line("DTS:X lease pipeline=%s; requesting native timer", id);
+                    start_timer(manager, std::string(id));
+                    return 0;
+                }
+            }
+        } catch (...) {
+            if (active.fd == fd) {
+                clear_lease();
+                return 0;
+            }
+        }
     }
+    close(fd);
+    return 0;
 }
 
 static int accept_event(int fd, unsigned condition, void *)
@@ -285,23 +282,20 @@ static int accept_event(int fd, unsigned condition, void *)
         close(fd);
         return 0;
     }
-    for (unsigned i = 0; i < 4; ++i) {
-        int client = accept4(fd, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
-        if (client < 0) break;
-        struct ucred peer = {};
-        socklen_t len = sizeof peer;
-        Lease *slot = nullptr;
-        for (auto &l : leases) if (!l.used) { slot = &l; break; }
-        if (!slot || getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &len) ||
-            len != sizeof peer || peer.uid != geteuid() || peer.pid <= 0) {
-            close(client);
-            continue;
-        }
-        slot->used = true;
-        slot->fd = client;
-        slot->pid = peer.pid;
-        slot->source = fd_add(client, IO_IN | IO_ERR | IO_HUP | IO_NVAL, client_event, slot);
-        if (!slot->source) drop(slot, false);
+    int client = accept4(fd, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+    if (client < 0) return 1;
+    struct ucred peer = {};
+    socklen_t len = sizeof peer;
+    if (pending_fd >= 0 || getsockopt(client, SOL_SOCKET, SO_PEERCRED, &peer, &len) ||
+        len != sizeof peer || peer.uid != geteuid() || peer.pid <= 0) {
+        close(client);
+        return 1;
+    }
+    pending_fd = client;
+    pending_pid = peer.pid;
+    if (!fd_add(client, IO_IN | IO_ERR | IO_HUP | IO_NVAL, client_event, nullptr)) {
+        close(client);
+        pending_fd = -1;
     }
     return 1;
 }
@@ -351,9 +345,9 @@ static std::string json_quote(const std::string &s)
  * 2 DV+Atmos, 3 DV, 0/4 no Dolby popup. Never modify an Atmos popup. */
 static bool prepare_popup(Popup &p, const char *pipeline)
 {
-    if (!active || active->attempted || strcmp(active->pipeline, pipeline) ||
-        !lease_live(active) || !receiver_selected() ||
-        !pipeline_matches(active->pid, pipeline))
+    if (active.attempted || strcmp(active.pipeline, pipeline) ||
+        !lease_live(active.fd) || !receiver_selected() ||
+        !pipeline_matches(active.pid, pipeline))
         return false;
     void *manager = manager_instance();
     if (!manager || !notification_ready(manager)) return false;
@@ -369,7 +363,7 @@ static bool prepare_popup(Popup &p, const char *pipeline)
     }
     /* The stock *formatter* (not an audio state setter) provides the native
      * localized external-device suffix. No Atmos label is published. */
-    std::string sample = format_message(manager, "Dolby Atmos via sound bar");
+    std::string sample = format_message(manager, "Dolby Vision<br>Dolby Atmos via sound bar");
     auto suffix = sample.find("<br><font");
     if (suffix == std::string::npos || sample.size() > 1024) {
         log_line("DTS:X native device suffix unavailable");
@@ -381,7 +375,7 @@ static bool prepare_popup(Popup &p, const char *pipeline)
     }
     p.message = (p.combined ? p.vision + "<br>" : std::string()) +
         "DTS:X" + sample.substr(suffix);
-    p.lease = active;
+    p.lease_fd = active.fd;
     return true;
 }
 
@@ -409,12 +403,12 @@ static bool call_popup(Call fn, LSHandle *h, const char *uri, const char *payloa
         p->native_seen = true;
         /* Only the current native callback's exact DV-only toast. Keep all
          * native callback/context/token/error arguments and all other fields. */
-        if (p->combined && lease_live(p->lease) && receiver_selected()) {
+        if (p->combined && lease_live(p->lease_fd) && receiver_selected()) {
             try {
                 std::string replacement(payload);
                 if (replace_field(replacement, "message", p->vision, p->message) &&
                     replace_field(replacement, "iconUrl", DOLBY_ICON, p->icon)) {
-                    p->lease->attempted = true;
+                    active.attempted = true;
                     bool ok = fn(h, uri, replacement.c_str(), cb, ctx, token, error);
                     log_line("DTS:X merged native toast accepted=%d", ok);
                     return ok;
@@ -434,7 +428,7 @@ static bool toast_reply(LSHandle *, LSMessage *msg, void *)
 
 static void standalone(Popup &p)
 {
-    if (!lease_live(p.lease) || !receiver_selected()) return;
+    if (!lease_live(p.lease_fd) || !receiver_selected()) return;
     LSHandle *h = palm_service();
     if (!h) return;
     std::string payload = "{\"iconUrl\":" + json_quote(p.icon) +
@@ -442,7 +436,7 @@ static void standalone(Popup &p)
     LSError error;
     LSMessageToken token = 0;
     error_init(&error);
-    p.lease->attempted = true;
+    active.attempted = true;
     bool ok = real_one(h, TOAST_URI, payload.c_str(), toast_reply, nullptr, &token, &error);
     log_line("DTS:X standalone toast accepted=%d", ok);
     error_free(&error);
@@ -465,6 +459,8 @@ static int timer_wrapper(void *data)
     if (present && !p.native_seen) {
         try { standalone(p); } catch (...) {}
     }
+    if (active.fd >= 0 && (active.attempted || !lease_live(active.fd)))
+        clear_lease();
     return keep;
 }
 

@@ -1805,14 +1805,14 @@ gst_dtsdec_hd_burst (GstDtsDec * dts, const guint8 * d, gsize size)
     }
   }
   if (len > 0) {
-    /* Probe during lead-in; publish only after non-silent whole-frame output. */
+    /* Probe during lead-in so DTS:X can join the native DV popup. */
     if (dts->hd_route.native_es && len > DTS_HD_LEN_OFFSET + 1) {
       if (!dts->dtsx_checked) {
         dts->dtsx_checked = TRUE;
         dts->dtsx_toast = dtsx_probe_new ();
       }
       dtsx_probe_feed (dts->dtsx_toast, d, size);
-      dts->dtsx_payload = dts->hd_silence >= 96000;
+      dts->dtsx_payload = TRUE; /* whole frame packed, even during lead-in */
     }
     dts->pt_period = len;
     outbuf = gst_buffer_new_wrapped_full (0, data, len, 0, len, data, av_free);

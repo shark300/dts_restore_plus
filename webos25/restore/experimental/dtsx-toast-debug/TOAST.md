@@ -12,11 +12,13 @@ DTS:X or DTS:X IMAX profile qualify. The probe is opt-in via the presence of
 the private presentation socket. It is released after detection or the packet
 budget. The actual audio data still follows the original carrier path.
 
-After a successful non-silent native ES output with the existing route checks,
+After successfully packing a whole frame and passing the existing native ES
+route checks (including during the receiver lead-in),
 the decoder sends its pipeline ID over a nonblocking local SOCK_SEQPACKET
 connection. Closing the connection withdraws the presentation lease. The
 audiod side verifies the peer UID, PID, pipeline ID and receiver selection.
-There is no additional popup timer or polling thread.
+There is no additional popup timer or polling thread. Only one active lease
+and one pending socket handshake are kept. EOF is checked at popup time.
 
 The preload is restricted to the inspected audiod ELF build ID
 a5401b0ae2dab62730e588466074564f807e2239 and requires DTSX_TOAST_ENABLE=1.
@@ -179,6 +181,9 @@ but its CPU cost has not been measured on the TV. A failed or withdrawn
 one-shot lease is not retried within the same track. Native timer cancellation
 or an unavailable notification server can suppress the DTS:X toast. Seeking
 or pausing without a stream change is not separately handled by the lease.
+A confirmed route can announce during the lead-in to join a pending native DV
+popup. If DV has already been displayed before the DTS:X claim arrives, the
+bridge cannot retract that toast; a combined follow-up is still possible.
 
 The host test is not an FFmpeg upgrade regression test. The upgrade branch
 and its binaries are managed separately.
