@@ -40,3 +40,30 @@ consumers of the enum are safe. The original immersive setter can still
 reapply sound processing. Do not send custom metadata or enable this
 preload in a service until the differential tests and a controlled device
 A/B have been reviewed. Keep existing preloads and a rollback path.
+
+## Differential mode-selector test
+
+`check-immersive-mode.py` loads the original ELF PT_LOAD segments into
+Unicorn and executes GetSoundEngineMode at 0x11b55c plus its five local
+helpers through their relocated PLT entries. Only external logging and
+its context are mocked. An unexpected instruction address, non-stack
+write, failed return, or NONE/DTSX difference fails the test.
+
+On WSL, install Unicorn 2 in a virtual environment:
+
+    python3 -m venv /tmp/dtsx-enum-venv
+    /tmp/dtsx-enum-venv/bin/pip install 'unicorn>=2,<3'
+    /tmp/dtsx-enum-venv/bin/python check-immersive-mode.py /path/to/libaudio-adaptation-layer-soundengine.so.1.0.0 --quick
+    /tmp/dtsx-enum-venv/bin/python check-immersive-mode.py /path/to/libaudio-adaptation-layer-soundengine.so.1.0.0
+
+Reference result from a separate local C register-machine translation of
+the decoded instructions: 16,384 cases, 49,152 calls, zero NONE/DTSX
+differences, 872 Atmos return-value differences, return values 1, 2, 4.
+The reference is not independent CPU emulation. The Unicorn harness has
+not yet been executed (dependency unavailable in the analysis environment).
+No ARM build or on-device test has been performed.
+
+The matrix covers eight selected scalar configurations, all combinations
+of ten boolean arguments, and two logging levels. It is not exhaustive
+over all enum values or callers. It does not execute setImmersiveInfo,
+the remaining sound-engine operations, the UMI path, or real hardware.
