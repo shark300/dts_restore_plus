@@ -120,7 +120,7 @@ finding applies to the examined caps-event path.
 |---|---|---|---|---:|
 | 4.5 | Field name not present | Not present in examined filesystems | 700 / 1300 ms (`tvservice`) | 0 |
 | 5–6 | Field name not present | Boolean value | 1300 ms | 0 |
-| 22–23 | Boolean retained; no `immersive` assignment | Boolean value | 2000 ms | 0 |
+| 22–23 | Stores `atmos` and forwards it in an internal audio event; decoder reports `immersive` | Boolean value | 2000 ms | 0 |
 | 24–26 | Successful boolean read sets `immersive=ATMOS` | Boolean value | 2000 ms | 7 |
 
 ### Earlier sink implementations
@@ -132,7 +132,10 @@ information, defaulting to false when the field cannot be read. The
 `immersive=none` are not present in that path. Both firmware releases
 already contain the Dolby notification machinery described below;
 its presence does not imply support for Atmos reporting through MAT
-carrier caps.
+carrier caps. In both builds, `lgao_push_first_event()` references the
+stored `atmos` value when assembling an internal audio event. The event
+also contains fields such as `acmod`, `clock-x4`, `au-length` and
+`sample-number`.
 
 On C9 (webOS 4.5), CX (webOS 5) and C1 (webOS 6), the examined
 `libgstlxaudiosink.so` binaries do not contain the `atmos` caps field
@@ -170,7 +173,9 @@ coverage table below for the extent of verification.
 
 ```mermaid
 flowchart TD
-    CX["CX / webOS 5<br/>LX decoder"] --> LX["lxadec_get_atmos()"]
+    LXDEC["webOS 5–6<br/>LX decoder"] --> LX["lxadec_get_atmos()"]
+    LGDEC["webOS 22–23<br/>LG decoder"] --> LG["lgadec_get_atmos()"]
+    LG --> MSG
     MAT["Readable atmos caps field<br/>examined webOS 24–26 sinks"] --> SINK["gst_lg_audio_render_event()"]
     LX --> MSG["GST_MESSAGE_APPLICATION<br/>media-info: stream-id, immersive"]
     SINK --> MSG
@@ -255,8 +260,8 @@ flowchart TD
 ### Metadata producers and consumers
 
 The following comparison covers all 15 examined firmware releases.
-The producer column distinguishes the detailed LX decoder traces from
-the sink caps contract established across the newer firmware builds.
+The decoder comparison covers every distinct GStreamer decoder build.
+The producer column describes the identified immersive reporting mechanism.
 The consumer and notification columns summarize component-level findings,
 rather than an end-to-end playback trace for each release.
 
@@ -264,14 +269,16 @@ rather than an end-to-end playback trace for each release.
 |---|---|---|---|
 | 4.5 (C9) | LX decoder: `lxadec_get_atmos()` and `media-info` | Audio-info callback dispatch (event 7); Starfish audio-info handler | `tvservice` |
 | 5 (CX) | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling and immersive conversion | `TV` / `soundSettings` |
-| 6 (C1) | LX sink: no `atmos` caps field | — | `TV` / `soundSettings` |
-| 22–23 | LG sink reads the caps boolean without assigning `immersive` in that path | Media-info handling and immersive conversion | `DolbyManager` |
+| 6 (C1) | LX decoder: `lxadec_get_atmos()` and `media-info` | Player-factory media-info handling | `TV` / `soundSettings` |
+| 22–23 | LG decoder: `media-info` with `immersive`; sink forwards the `atmos` boolean in an internal audio event | Media-info handling and immersive conversion | `DolbyManager` |
 | 24–26 | LG sink: readable `atmos` caps boolean assigns `immersive=ATMOS` | Media-info handling and immersive conversion | `DolbyManager` |
 
-The dash denotes a component-level finding not included in this comparison.
-The detailed CX and C4 traces below illustrate the two identified
-GStreamer producer mechanisms. Both use a `media-info` application
-message containing `stream-id` and `immersive`.
+Across webOS 4.5–23, the decoder's `send_media_info()` function
+references `media-info`, `stream-id`, `immersive`, `ATMOS` and `none`.
+Across webOS 24–26, the decoder still constructs `media-info` with
+`stream-id`, but the immersive assignments are in the sink's caps-event
+path instead. This comparison covers all distinct decoder builds in
+the firmware sample.
 
 On CX, `lxadec_get_atmos()` in `liblxa.so.2.0.0` uses the
 KADP audio decoder API. The LX decoder constructs a `media-info`
@@ -289,12 +296,22 @@ field, and the audio-info handler dispatches the audio-info callback
 
 ### Conditional forwarding
 
-The CX and C4 traces identify stream-ID checks, a
-`platformSupportDolbyATMOS` gate and a GenericPipeline filter
-for `media-info` messages from elements whose names contain
-`decproxy`. The Starfish handler consumes audio-info JSON and
-generates decode information for AVProxy, converting `ATMOS`
-to lowercase `atmos`.
+All examined player-factory builds contain `media-info`, `stream-id`
+and `immersive` references in `Pipeline::handleBusApplication()`,
+including a diagnostic for a null stream ID. In every build,
+`GenericPipeline::handleBusApplication()` contains the `decproxy`
+source-name test and the corresponding drop path.
+
+| webOS | Stream-ID check | GenericPipeline `decproxy` filter | `platformSupportDolbyATMOS` diagnostic |
+|---|---|---|---|
+| 4.5 | Present | Present | Absent |
+| 5–26 | Present | Present | Present |
+
+The platform-support diagnostic and `none` value construction are
+present in `Pipeline::handleAudioInfo()` in the examined webOS 5–26
+builds. The CX and C4 traces identify the platform-support gate.
+The Starfish handler consumes audio-info JSON and generates decode
+information for AVProxy, converting `ATMOS` to lowercase `atmos`.
 
 In the C2 (webOS 22) and C4 (webOS 26) builds,
 `generateAudioDecodeInfo()` checks an internal flag when converting
@@ -319,8 +336,8 @@ playback configuration selects the same player or displays a toast.
 | Stage | Coverage of static findings |
 |---|---|
 | Caps-to-immersive assignment | All 10 examined webOS 24–26 releases, including all five allowlisted sink builds |
-| Detailed GStreamer message producer trace | C9 05.50.00, CX and C4 43.21.96; the C3 43.21.96 sink is byte-identical to C4 |
-| Player-factory media-info handling | All 12 webOS 22–26 releases (8 distinct libpf builds), plus CX; C9 audio-info callback dispatch |
+| GStreamer decoder message field references | webOS 4.5–26 (14 distinct builds) |
+| Player-factory media-info and filter references | webOS 4.5–26 (11 distinct builds) |
 | Starfish immersive conversion | All 12 webOS 22–26 releases (9 distinct Starfish builds), plus CX |
 | AVProxy / AVConnector | 14 webOS 5–26 releases, 9 distinct builds per library |
 | Dolby notification machinery | All 15 examined firmware releases |
@@ -574,9 +591,9 @@ The following additional implementation findings apply to C4/C5
 
 SHA-256 and ELF build ID identify the examined binaries. Byte-identical
 builds are listed together. The native element and AV reporting tables
-cover the available binaries; the GStreamer decoder, PQ plugin and
-pqcontroller tables retain the identities of the original C4/C5
-(43.21.96) and C6 (43.21.98) investigation.
+cover the available binaries; the GStreamer decoder tables cover all examined decoder builds. The PQ
+plugin and pqcontroller tables retain the identities of the original
+C4/C5 (43.21.96) and C6 (43.21.98) investigation.
 
 ### `/usr/lib/gstreamer-1.0/libgstlgaudiosink.so`
 
@@ -645,6 +662,9 @@ None of these builds match the HD passthrough allowlist.
 
 | Model and firmware | webOS | SHA-256 | ELF build ID |
 |---|---|---|---|
+| C9 05.50.00 | 4.5 | `628f52f3d0f5c7211779b8ea6042aecc3f4a98c4ead9a0575ff9a843b744f1bb` | `72bbdfdb9d808d9b35cf2374194a0ba7af84807a` |
+| CX 04.64.00 | 5 | `633df77bf53f383696df8dcb9aad070a367a2f24081e4aca88f4b843164433c2` | `e0059080cedc33c6eeb0515b80b49f7d5c1968fb` |
+| C1 03.53.45 | 6 | `603bdfef9b52548ebfcba51a6a9d30db080f76355b2c876efa641675b69cc8b6` | `323fdf0ea352562d8eae0a5fb436a4134ee43fb9` |
 | C2 04.40.93 | 22 | `6c51dba6ac68cf3c5d7350b6a1cc28970324a1cbdc46062db1613d963cd5d016` | `d6abe61cc1526da19644666eb7a9f2bc9b3f95d1` |
 | C3 13.40.76 | 23 | `b2c44284deb0fa6c1806937f2570b23e415894c6c32ac00bbf1d0e8f7b4b1fcc` | `24b92eb293a7b7a8674700dcd0136e9912d93163` |
 | C2 23.25.55 | 24 | `bb4572801b43d56f2b395e03b6ae562996f48defb8bafbec76358dc69b29a262` | `6398a0dfeffa462c96a778bb9e8ffe576a55dac5` |
@@ -708,11 +728,19 @@ None of these builds match the HD passthrough allowlist.
 
 ### `/usr/lib/gstreamer-1.0/libgstlgaudiodec.so`
 
-| Model | SHA-256 | ELF build ID |
-|---|---|---|
-| C4 | `9f562514c7b87120b6ccae05f2955a0dee40f4287a7824c11ab5a6afc302cc16` | `2193f2863f61a63adc3a12f35b1ab97cde1b9546` |
-| C5 | `319498ec5460a94839eb8225d5cdd76bfb86aa518e8b627069df5d90f4d21f77` | `427c751d40eb69b641741eefa7eed51689245e97` |
-| C6 | `c60e797dc7fbf9c8b6999dca7e9f83b57b842d5f6482e650cb0d2417c8a39849` | `e227dd20e371bba26d5997cd68a7ccd0c6a0ecd5` |
+| Model and firmware | webOS | SHA-256 | ELF build ID |
+|---|---|---|---|
+| C2 04.40.93 | 22 | `3be7e2fd06306740519d7d9672f38de04f5235cb79cb405aaf04b9ae7bf85a22` | `f740bf9f63fe5ec430d341ee4c6d7e30981bae4b` |
+| C3 13.40.76 | 23 | `887421c88c2563e4ff342e00c0b5ce8f784cea55e73a5561b286cb1de2662299` | `8fbd4275ff61c878308f10aabb047f4154067023` |
+| C2 23.25.55 | 24 | `8636d0d14695fb8b43334ee86f52a49185339bf849a98f3f23351ac30af8c883` | `d8133c5487609a29b9ba4725b9f2179f951599f9` |
+| C4 23.23.30 | 24 | `a0dbbbe89c093f52797c7a7b53feab41ebed03a0ad21047120f8147ee267ab51` | `db92fa7cc5bfd93938b94b23aa87ad9a539d5d10` |
+| C4 33.31.69 | 25 | `6675328d8a1c642bd49321844fd348fb8a387d17828218580008c8b6eb2e4abc` | `dc3c58c746aec9887c87cf74ae71641c53172884` |
+| C5 33.31.69 | 25 | `84db367e1ea3eeb4b589bf63910140cfd43ea77f2db124ae6882fbee8ebb6bb7` | `643a536fb3a24892c4e0cad547492831c3ae243e` |
+| G2 33.22.95 | 25 | `d90583accf41a14544fd243b258b9c20a7538b65e9bd3de4d67c854f6dd09720` | `d1f03f6acd18b16c59d846a12a1c9acbbfa5b538` |
+| C2 43.21.94 | 26 | `f49f1cf275b4c4e9440ad9ead37bfba62be634cb293d41cbf427ca70f249a942` | `20e4527784998a18b8e23385654600188bafa666` |
+| C3/C4 43.21.96 | 26 | `9f562514c7b87120b6ccae05f2955a0dee40f4287a7824c11ab5a6afc302cc16` | `2193f2863f61a63adc3a12f35b1ab97cde1b9546` |
+| C5 43.21.96 | 26 | `319498ec5460a94839eb8225d5cdd76bfb86aa518e8b627069df5d90f4d21f77` | `427c751d40eb69b641741eefa7eed51689245e97` |
+| C6 43.21.98 | 26 | `c60e797dc7fbf9c8b6999dca7e9f83b57b842d5f6482e650cb0d2417c8a39849` | `e227dd20e371bba26d5997cd68a7ccd0c6a0ecd5` |
 
 ### `/usr/sbin/audiod`
 
