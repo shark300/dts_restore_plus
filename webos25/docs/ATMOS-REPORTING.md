@@ -73,10 +73,12 @@ decoder-to-sink metadata path, including on CX and C1. Unlike the
 GStreamer caps path, that path tests the value of the JSON `bAtmos`
 boolean. The traced metadata stages are documented separately below; the older firmware findings do not extend the HD passthrough allowlist.
 
-The GStreamer reporting investigation then traced the CX decoder and
-C4 sink to the same `media-info` application-message format. The
-player-factory and Starfish audio-info handling were also identified
-across the 12 examined webOS 22–26 releases. The subsequent connector
+The GStreamer reporting investigation identified the same application
+message format in all examined decoder and later sink builds. The bus
+callback, player-factory application-message dispatch and audio-info
+callback were traced across all 11 distinct player-factory builds.
+Starfish audio-info handling was examined across all 12 distinct Starfish
+builds. The subsequent connector
 comparison resolved the queued dispatch, conditional audio-service send
 and UMS send entry point across all nine distinct connector builds.
 Transport internals and the runtime invocation sequence remain outside
@@ -117,6 +119,105 @@ if (gst_structure_get_boolean(caps_structure, "atmos", &atmos)) {
 
 The boolean itself is retained in the internal audio information. This
 finding applies to the examined caps-event path.
+
+## Project-side TrueHD MAT carrier caps
+
+The caps-based implementation was proposed in
+[#91](https://github.com/josippapez/dts_restore_plus/pull/91), which is
+closed. It is distinct from the polling implementation in the source
+of this documentation branch. The following comparison is based on
+the #91 patch and the corresponding
+[`research/truehd-atmos-native-caps`](https://github.com/shark300/dts_restore_plus/tree/research/truehd-atmos-native-caps/webos25/restore/src)
+source, not a claim that the proposal is merged or that both routes
+were validated on a TV.
+
+### Caps creation and propagation
+
+In [`gstadecswitch.c`](../restore/src/gstadecswitch.c),
+`gst_adecswitch_factory_for_caps()` selects `truehdmat` for
+`audio/x-true-hd` when `gst_adecswitch_truehd_passthrough()` permits
+the rate, receiver and unmixed eARC route. Otherwise it selects
+`avdec_truehd`. The switch retargets its ghost sink and source pads
+to the selected decoder.
+
+In [`gstdtsdec.c`](../restore/src/gstdtsdec.c),
+`gst_truehd_mat_handle_frame()` opens the carrier through
+`gst_dtsdec_hd_open()`, which calls `lgroute_arm()` and creates the
+FFmpeg `spdif` muxer for `AV_CODEC_ID_TRUEHD`. The route must find
+a unique verified LG `audiosink` before it is armed.
+
+Both the PCM bypass and native ES bypass use the base caps returned
+by `lgroute_carrier_caps()` in
+[`lgroute.c`](../restore/src/lgroute.c):
+
+```text
+audio/x-raw, format=(string)S16LE, layout=(string)interleaved,
+rate=(int)192000, channels=(int)8, channel-mask=(bitmask)0x0000000000000c3f,
+acmod=(uint)0, es=(boolean)true, codec-str=(string)mat,
+clock-x4=(boolean)true, data-rate=(int)192000,
+data-channels=(int)8, data-bps=(int)16
+```
+
+In the #91 proposal, after TrueHD synchronization,
+`truehd_atmos_profile()` in
+[`truehd-atmos.h`](../restore/src/truehd-atmos.h) checks a valid major
+sync for four substreams and the 16-channel spatial presentation bit.
+`gst_truehd_mat_set_caps()` then creates the base carrier caps and
+adds `atmos=(boolean)true` for the detected Atmos profile only.
+
+| Profile observation | Proposed output caps |
+|---|---|
+| Atmos present | Base caps plus `atmos=(boolean)true` |
+| Atmos absent | Base caps without `atmos` |
+| Unknown, before initial caps | Base caps without `atmos` |
+| Unknown, after initial caps | Preserve advertised caps |
+
+The proposal calls `gst_audio_decoder_set_output_caps()` on the
+initial or changed known profile, before writing the current TrueHD
+frame to the muxer. A failed caps update requests the decoder fallback.
+`av_write_frame()` produces carrier data, and
+`gst_audio_decoder_finish_frame()` passes the output through the
+decoder's source path when data is available. Negotiated CAPS travel
+downstream through the switch's ghost source pad; the sink-pad
+`event_probe()` parses the event and uses `caps_match_carrier()`.
+The proposal accepts either the exact base caps or those same caps
+with `atmos=true`, rather than rejecting the latter as another
+format. Unknown profile observations do not replace configured caps;
+the proposal preserves the advertised profile across flushes.
+
+### Route-specific reporting
+
+The proposed caps setter has no `native_es` test. The routes differ
+in renderer setup and buffer treatment, not in the advertised caps
+variant. `lgroute_arm()` selects native ES using the configured or
+switch-selected route; `set_pcm()` controls `pcm-multi-ch` only for
+the PCM bypass. The sink buffer probe configures the converter or
+native ES bypass and applies the route-specific ES flag handling.
+
+| Reporting mechanism | Native ES carrier | PCM carrier |
+|---|---|---|
+| Proposed Atmos caps | Present for detected Atmos | Present for detected Atmos |
+| Original TrueHD profile message and polling correction | Yes, subject to route readiness | No |
+| Separate PCM quality-attribute override | No | `codec=pcm`, `channel=8`, `immersive=none` |
+
+The original implementation uses `gst_dtsdec_hd_set_caps()` without
+the Atmos field. `gst_truehd_mat_report_profile()` posts a private
+`truehdmat-profile` element message only for a known changed profile
+on a ready, unmixed native ES route; the switch consumes it and
+requests the polling-based label correction. The #91 patch removes
+this TrueHD correction, not the separate PCM reporting mechanism.
+
+On the PCM bypass, `buffer_probe()` calls `report_pcm()` after
+converter setup and can repeat the request when the route is mixed.
+`report_pcm()` queues an asynchronous request; `run_request()`
+calls `input_set()` with codec `pcm`, channel `8` and immersive
+`none`, using
+`luna://com.webos.service.audio/tv/setQualityAttribute`.
+This is a second writer to the audio-service metadata, independent
+of the native caps-to-media-info path. It can overwrite the Atmos
+value if its request is applied later to the same pipeline. The
+actual ordering and visible notification outcome on the PCM route
+are not established by the static source trace.
 
 ## Firmware compatibility
 
@@ -171,12 +272,11 @@ The following diagram summarizes the GStreamer reporting paths in the
 examined webOS 5–26 firmware. The audio-service endpoint is common to
 all nine examined AVConnector builds. The notification implementations
 and timer delays are confirmed in each of the corresponding `audiod`
-builds. The detailed GStreamer forwarding traces are based on CX
-(04.64.00) and C4 (43.21.96). The component-level comparisons below
-identify findings verified across other builds. Sink message dispatch,
-indirect callbacks and conditional forwarding have not been fully traced
-in every distinct build. Shared message formats do not establish new
-platform support. Arrows describe metadata flow
+builds. The sink application-message dispatch, player-factory bus
+signal registration, virtual forwarding and audio-info callback
+were compared across the corresponding distinct builds. Shared
+message formats do not establish new platform support or the runtime
+selection of a particular pipeline implementation. Arrows describe metadata flow
 rather than necessarily direct calls. The shared AVConnector dispatch
 and UMS send entry point are detailed in the native element reporting
 section below. The UMS transport internals and runtime delivery are not
@@ -188,10 +288,11 @@ flowchart TD
     LXDEC["webOS 5–6<br/>LX decoder"] --> LX["lxadec_get_atmos()"]
     LGDEC["webOS 22–23<br/>LG decoder"] --> LG["lgadec_get_atmos()"]
     LG --> MSG
-    MAT["Readable atmos caps field<br/>examined webOS 24–26 sinks"] --> SINK["gst_lg_audio_render_event()"]
+    MAT["Proposed TrueHD MAT caps (#91)<br/>atmos=true when detected"] --> SINK["gst_lg_audio_render_event()<br/>webOS 24–26"]
     LX --> MSG["GST_MESSAGE_APPLICATION<br/>media-info: stream-id, immersive"]
     SINK --> MSG
-    MSG --> PF["libpf<br/>handleBusApplication / handleAudioInfo"]
+    MSG --> BUS["GstBus message signal<br/>Pipeline::gstBusCallbackHandle"]
+    BUS --> PF["libpf<br/>Virtual handleBusApplication / handleAudioInfo"]
     PF --> EV["Audio-info JSON<br/>Callback event 7"]
     EV --> SF["Starfish<br/>handleAudioInfoEvent / generateAudioDecodeInfo<br/>Reset-state gate (webOS 22–26)"]
     SF --> AV["AVProxy / AVConnector<br/>Queued, conditional dispatch"]
@@ -295,36 +396,91 @@ Across webOS 24–26, the decoder still constructs `media-info` with
 path instead. This comparison covers all distinct decoder builds in
 the firmware sample.
 
-On CX, `lxadec_get_atmos()` in `liblxa.so.2.0.0` uses the
-KADP audio decoder API. The LX decoder constructs a `media-info`
-structure and posts an application message with `immersive=ATMOS`
-or `none`. On C4, the sink produces the same message from the
-caps-event path instead. The older decoder route is not a claim
-that the project can use TrueHD MAT caps on CX.
+In all five distinct webOS 4.5–23 decoder builds, the
+`send_media_info()` implementation calls `lxadec_get_atmos()`
+(LX) or `lgadec_get_atmos()` (LG), constructs `media-info` and
+posts the application message. On CX, the LX Atmos query uses the
+KADP audio decoder API. The older decoder route does not establish
+support for TrueHD MAT caps on these platforms.
 
-The C4 sink creates the message structure, obtains the stream ID,
-reads the caps boolean and posts the application message. Both boolean
-values follow the same successful-read branch. In the C4 `libpf` build,
-the application-message handler checks the structure name and immersive
-field, and the audio-info handler dispatches the audio-info callback
-(event 7).
+### GStreamer bus dispatch
+
+All eight distinct webOS 24–26 LG audio sink builds contain the
+following operations in the caps-event path of
+`gst_lg_audio_render_event()`:
+
+1. Create a `media-info` structure with `gst_structure_new_empty()`.
+2. Obtain the sink-pad stream ID using `gst_pad_get_stream_id()`
+   and set the `stream-id` field when the ID is available.
+3. Read the caps boolean and assign `immersive=ATMOS` or `none`
+   according to the success of that read.
+4. Construct the message with
+   `gst_message_new_custom(GST_MESSAGE_APPLICATION, sink, info)`
+   (type 16384 / 0x4000) and call `gst_element_post_message()`.
+
+All 14 distinct GStreamer decoder builds also use message type 16384
+and `gst_element_post_message()` in their media-info producer;
+the later decoders do not make the immersive assignment in that
+function.
+
+Across all 11 distinct `libpf` builds (15 firmware releases),
+`Pipeline::connectGstBusCallback()` obtains the pipeline bus,
+calls `gst_bus_add_signal_watch()` and connects the `message` signal
+through `g_signal_connect_data()`. The callback address resolves via
+the ELF GOT relocation to `Pipeline::gstBusCallbackHandle()`.
+That callback checks the message type and dispatches application
+messages through the virtual `handleBusApplication()` slot.
+
+| webOS | Application-message vtable offset from address point |
+|---|---:|
+| 4.5 | 80 |
+| 5–6, 22–24 | 92 |
+| 25–26 | 88 |
+
+The vtable relocations identify the corresponding implementations
+in `Pipeline`, `GenericPipeline` and `CustomPipeline` in every
+build. The generic route below is not a claim that every runtime
+player uses that pipeline type.
 
 ### Conditional forwarding
 
-All examined player-factory builds contain `media-info`, `stream-id`
-and `immersive` references in `Pipeline::handleBusApplication()`,
-including a diagnostic for a null stream ID. In every build,
-`GenericPipeline::handleBusApplication()` contains the `decproxy`
-source-name test and the corresponding drop path.
+In each examined build, `GenericPipeline::handleBusApplication()`
+checks the message name `media-info`, gets the source object's name,
+and calls `g_strrstr()` for `decproxy`. A matching source name
+takes the drop path; a nonmatching source proceeds to the base
+`Pipeline::handleBusApplication()`. The test is on the actual
+message source, not on whether a decoder elsewhere in the pipeline
+has that name.
 
-| webOS | Stream-ID check | GenericPipeline `decproxy` filter | `platformSupportDolbyATMOS` diagnostic |
+In every `Pipeline::handleBusApplication()` build, the media-info
+branch reads `stream-id` with `gst_structure_get_value()` and
+`g_value_get_string()`, rejecting a null string. The presence of
+`immersive` is sufficient to select the audio-info processing branch,
+independently of the other recognized audio-info fields. It calls
+`TrackInfo::getAudioTrackIndexByStreamId()` and passes the returned
+track index and structure to `Pipeline::handleAudioInfo()`.
+
+`handleAudioInfo()` constructs the audio-info property tree with
+the track index, reads the immersive string when present, and
+serializes the outgoing JSON using `generateJsonString()`. The
+registered callback is invoked, if non-null, with event 7, zero
+timestamp and the serialized JSON. These dispatch operations are
+verified in all 11 distinct builds.
+
+| webOS | Stream-ID lookup | GenericPipeline `decproxy` drop | Platform Atmos support gate |
 |---|---|---|---|
 | 4.5 | Present | Present | Absent |
 | 5–26 | Present | Present | Present |
 
-The platform-support diagnostic and `none` value construction are
-present in `Pipeline::handleAudioInfo()` in the examined webOS 5–26
-builds. The CX and C4 traces identify the platform-support gate.
+The webOS 5–26 `handleAudioInfo()` implementations test the
+immersive string length and a one-byte platform-support state
+identified by the `platformSupportDolbyATMOS` diagnostic.
+A nonempty immersive string is retained when the platform flag
+is set; an empty string or cleared flag selects `none`.
+This branch is verified in all ten distinct webOS 5–26
+player-factory builds. C9 does not have that gate in the examined
+handler; its separate notification path is described above.
+
 ### Starfish immersive conversion and reset state
 
 All 12 distinct Starfish binaries in the firmware sample were examined.
