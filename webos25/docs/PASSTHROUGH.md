@@ -166,14 +166,17 @@ bought, and what is therefore permanently out of reach here: DSP-offloaded decod
 and the DTS:X badge with DAP object rendering. (DTS-HD MA lossless was on this list
 until webos25-2.43; `dtsdec` now decodes it in software.)
 
-There *is* a real signalling mechanism, and it is a dead end for us: LG's demuxers
-and parsers set an **`immersive=ATMOS` caps field** (`tsdemux.c:3031/3156/3742/3786`
+LG's demuxers and parsers provide a bitstream signalling mechanism:
+they set an **`immersive=ATMOS` caps field** (`tsdemux.c:3031/3156/3742/3786`
 via `gst_ts_demux_set_caps_for_private_atmos_audio()`, `qtdemux.c:15180`,
 `gstac3parse.c:650`, read back at `gstac3parse.c:960`). But it is set on **bitstream**
 caps for E-AC-3/AC-4 only, feeding the same `lgaudiodec` that will not accept DTS or
 TrueHD. `libgstdecproxy.so` and `libgstcool` contain no `immersive`/`ATMOS` strings.
 The shipped `libavcodec` has **zero** `atmos|OAMD|EMDF|joc` strings, so our decoder
-has no object awareness either.
+has no object awareness either. This limits the decoder path, not Atmos
+notification reporting for passthrough: the MAT carrier uses a separate
+sink caps contract, documented in
+[TrueHD Atmos notification](TRUEHD-ATMOS-NOTIFICATION.md).
 
 What our path *does* deliver, measured: a real `Dolby TrueHD + Dolby Atmos` 7.1 MKV
 decodes to the **full 8-channel bed** (`S32LE 48000 channels=8 mask=0x0c3f`), with no
