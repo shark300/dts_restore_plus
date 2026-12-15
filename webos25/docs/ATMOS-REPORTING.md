@@ -269,7 +269,7 @@ rather than an end-to-end playback trace for each release.
 |---|---|---|---|
 | 4.5 (C9) | LX decoder: `lxadec_get_atmos()` and `media-info` | Audio-info callback dispatch (event 7); Starfish audio-info handler | `tvservice` |
 | 5 (CX) | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling and immersive conversion | `TV` / `soundSettings` |
-| 6 (C1) | LX decoder: `lxadec_get_atmos()` and `media-info` | Player-factory media-info handling | `TV` / `soundSettings` |
+| 6 (C1) | LX decoder: `lxadec_get_atmos()` and `media-info` | Player-factory media-info handling; Starfish audio-info handler and decode-info generation symbols | `TV` / `soundSettings` |
 | 22–23 | LG decoder: `media-info` with `immersive`; sink forwards the `atmos` boolean in an internal audio event | Media-info handling and immersive conversion | `DolbyManager` |
 | 24–26 | LG sink: readable `atmos` caps boolean assigns `immersive=ATMOS` | Media-info handling and immersive conversion | `DolbyManager` |
 
@@ -338,7 +338,10 @@ playback configuration selects the same player or displays a toast.
 | Caps-to-immersive assignment | All 10 examined webOS 24–26 releases, including all five allowlisted sink builds |
 | GStreamer decoder message field references | webOS 4.5–26 (14 distinct builds) |
 | Player-factory media-info and filter references | webOS 4.5–26 (11 distinct builds) |
+| Starfish audio-info handler symbol | All 15 examined firmware releases (12 distinct Starfish builds) |
+| Starfish decode-info generation and AV connection callback symbols | All 14 webOS 5–26 releases (11 distinct Starfish builds) |
 | Starfish immersive conversion | All 12 webOS 22–26 releases (9 distinct Starfish builds), plus CX |
+| Native element decoder Atmos flag selection | All 14 webOS 5–26 releases (14 distinct decoder builds) |
 | AVProxy / AVConnector | 14 webOS 5–26 releases, 9 distinct builds per library |
 | Dolby notification machinery | All 15 examined firmware releases |
 
@@ -346,7 +349,8 @@ In webOS 26, C2–C5 share the same libpf binary. C2/C3 share
 one Starfish binary, while C4/C5 share another. C6 has distinct
 builds of both components. The webOS 25 C4/C5 pair also shares
 both components. The remaining examined webOS 22–26 builds
-are distinct. Binary identities are listed below.
+are distinct. The C9, CX and C1 Starfish binaries are also distinct.
+Binary identities are listed below.
 
 The component-level findings are not a complete end-to-end
 disassembly proof for every release: sink message dispatch,
@@ -361,15 +365,18 @@ inferred from the shared message format.
 ### Decoder metadata
 
 A separate reporting path exists in
-`/usr/lib/element/libelement-audio-decoder.so.1.0.0` on C4/C5 (43.21.96)
-and C6 (43.21.98).
+`/usr/lib/element/libelement-audio-decoder.so.1.0.0` in all 14 examined
+webOS 5–26 decoder builds. No separate native element decoder was found
+in the examined C9 filesystems.
 
-`Element::DecoderAudio::_updateAtmosInfo()` sets the Atmos flag according
-to the selected codec, not by inspecting Atmos payloads. The codec names
-are resolved from the initializers of `ParamCodec::codecTypeTable` and
+`Element::DecoderAudio::_updateAtmosInfo()` derives the Atmos flag from
+the numeric codec value; older builds also require a configuration
+condition. The function itself does not inspect Atmos payloads. The codec
+names in the original C4/C5/C6 webOS 26 trace are resolved from the
+initializers of `ParamCodec::codecTypeTable` and
 `ParamCodec::codecTypeTableRevs` (string-to-enum and enum-to-string).
 
-| Firmware codec name | Atmos flag |
+| Firmware codec name | Atmos flag (webOS 26 C4/C5/C6) |
 |---|---|
 | `ac3` | `false` |
 | `eac3` | `false` |
@@ -383,7 +390,8 @@ are resolved from the initializers of `ParamCodec::codecTypeTable` and
 | `dts_x_p1` | `false` |
 | `dts_x_p2` | `false` |
 
-Equivalent semantic pseudocode (descriptive names, not recovered LG
+Equivalent semantic pseudocode for the original webOS 26 C4/C5/C6
+codec-only implementations (descriptive names, not recovered LG
 source-level member or enum names):
 
 ```cpp
@@ -395,21 +403,44 @@ void DecoderAudio::_updateAtmosInfo() {
 }
 ```
 
-All other codecs clear the flag. On all three models, `_makeDecInfoJson()`
-reports the selected codec as `codec` (using `codecTypeTableRevs`),
+All other codecs clear the flag in the codec-only implementations.
+On the original webOS 26 C4/C5/C6 builds, `_makeDecInfoJson()` reports
+the selected codec as `codec` (using `codecTypeTableRevs`),
 the source codec as `codecSrc`, and the Atmos flag as `bAtmos`.
 
-Across the wider firmware set, `_updateAtmosInfo()` is byte-identical
-within each of the following groups:
+Disassembly of `_updateAtmosInfo()` in every distinct native element
+decoder build establishes the following comparison:
 
-- webOS 24–25: C2, C4, C5 and G2 (five firmware releases).
-- webOS 26: C2–C6 (five firmware releases).
+| webOS | Examined models | Condition for setting the Atmos flag | Implementation |
+|---|---|---|---|
+| 5–6 | CX, C1 | Codec enum 18, 20, 22 or 24 and internal configuration value equal to 1 | Conditional checks |
+| 22 | C2 | Same codec enum set and configuration condition | Conditional checks |
+| 23 | C3 | Codec enum 18, 20, 22 or 24 | Jump table |
+| 24–25 | C2, C4, C5, G2 | Same codec enum set | Bitmask, identical function bytes |
+| 26 | C2–C6 | Same codec enum set | Bitmask, identical function bytes |
 
-The two groups differ in the member offsets used by the function.
-The examined webOS 5/6, 22 and 23 implementations have different
-function bodies. The codec mapping table above applies to the original
-C4/C5/C6 webOS 26 builds; byte identity of the function alone does not
-establish the codec mapping of another binary.
+The webOS 5, 6 and 22 implementations clear the flag when the internal
+configuration value is not 1, even for an Atmos codec enum. They also
+contain a conditional warning path for a BSP `codecDecoded` value that
+should be non-Atmos. In the examined webOS 22 build, `setConfigs()` and
+`_initHandle()` populate this configuration member; its original name
+and exact semantics remain unresolved.
+
+The C3 webOS 23 jump table no longer checks that member. In the examined
+webOS 24–26 builds, the bitmask `0x01540000` selects the same four enum
+values. The webOS 24–25 and webOS 26 implementations differ in their
+member offsets, not in this selection logic.
+
+The codec table initializers in the webOS 22 C2 build also map 18, 20,
+22 and 24 to `eac3_atmos`, `ac4_atmos`, `mat_atmos` and `truehd_atmos`,
+respectively. The same numeric selection is verified in all 14 builds;
+this comparison does not independently establish every build's complete
+string-to-enum mapping.
+
+The additional decoder condition is absent starting with the examined
+webOS 23 build, one generation before the GStreamer sink begins
+assigning `immersive` from caps on webOS 24. These are independent
+changes in separate reporting paths.
 
 The examined GStreamer decoder (`/usr/lib/gstreamer-1.0/libgstlgaudiodec.so`)
 also exposes E-AC-3 and AC-4 Atmos reporting, including
@@ -484,6 +515,9 @@ group each have byte-identical proxy and connector binaries within
 their respective group. G2 on webOS 25 and C6 on webOS 26 use distinct
 builds. All examined connectors use the same quality-attribute URI.
 This does not establish identical runtime behavior for every configuration.
+The later native comparison archive did not include separate connector
+files for webOS 26 C4/C5; their identities above refer to the earlier
+firmware evidence, not newly extracted copies from that archive.
 
 The additional webOS 24 C4, webOS 25 C4/C5 and webOS 26 C6 builds
 also expose a C wrapper, `AVProxySetDecodeInfo()`, in
@@ -678,6 +712,9 @@ None of these builds match the HD passthrough allowlist.
 
 | Model and firmware | webOS | SHA-256 | ELF build ID |
 |---|---|---|---|
+| C9 05.50.00 | 4.5 | `19d9d60de81e15a84b39d284e9f7ebaa17aac90bfd426b88d4b55220b48d073f` | `2daa5cbb3175ce7d0d6f206f856144459b3feec4` |
+| CX 04.64.00 | 5 | `824221ff6d5be28c62426584b3b3f3c7e13a92ca9e1709cdcba0afcd748c9ee2` | `604125edfb142e591e736ffa547a3e827e708011` |
+| C1 03.53.45 | 6 | `b64ad0020c362bd4407dcb51d507f12d471c1cfb490205a155933d5c8b70415b` | `b2209927174e274818fee797f5fd7564269d83ba` |
 | C2 04.40.93 | 22 | `104b8438b09150b12f645df2d14b839eb0094da5b43f292ab81a353a174ba9e5` | `f34fc950f7b29d8bf5eb4d9e6a387989cdb01523` |
 | C3 13.40.76 | 23 | `e6ef86beaddcaf9427860fca703cfafb90db19139a46142e41668070b02d4221` | `ab5267dcda4562294d2f13ee6298ab8606aa910f` |
 | C2 23.25.55 | 24 | `5320077cd6c8b532801990d2992314364ba996554f99620d532a6b4f3f619bec` | `b9d13206b6fad713e0b731cd7994f83bcee03369` |
@@ -768,7 +805,6 @@ None of these builds match the HD passthrough allowlist.
 |---|---|---|
 | `liblxa.so.2.0.0` | `ebb438aab11f3847f05df7c0e8a2f06af4130d47398106aab8dc21571e604bee` | `eb69b14670b6808ef169c54c4b9a93c35b64fbc6` |
 | `libpf-1.0.so.1.0.0` | `628f52f3d0f5c7211779b8ea6042aecc3f4a98c4ead9a0575ff9a843b744f1bb` | `72bbdfdb9d808d9b35cf2374194a0ba7af84807a` |
-| `starfish-media-pipeline` | `19d9d60de81e15a84b39d284e9f7ebaa17aac90bfd426b88d4b55220b48d073f` | `2daa5cbb3175ce7d0d6f206f856144459b3feec4` |
 | `libMediaPlugin.so` | `f3b189b7d725330569f9f692649bc899e42eafe0f020099ded730cef85897264` | `61fc0c6b9482010c4d25a555837e90450a0e232f` |
 | `libHbbtv2Plugin.so` | `3869046beda2d6568d606b08be783db4f0c933a8f79b86d19ebb2f61a8b0dee7` | `a74d6eb9dcbc45b2c13932a22b583038e8220c58` |
 | `libAcb.so.1.0.0` | `1e42cf8db6db9c9f7d955c96443d19f70c4f71b86b7595e93e1cdd566839003a` | `576964228923294a3816a54247988fc86b9381ad` |
