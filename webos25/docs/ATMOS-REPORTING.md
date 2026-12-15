@@ -343,20 +343,33 @@ playback configuration selects the same player or displays a toast.
 
 ### Firmware coverage
 
-| Stage | Coverage of static findings |
-|---|---|
-| Caps-to-immersive assignment | All 10 examined webOS 24–26 releases, including all five allowlisted sink builds |
-| GStreamer decoder message field references | webOS 4.5–26 (14 distinct builds) |
-| Player-factory media-info and filter references | webOS 4.5–26 (11 distinct builds) |
-| Starfish audio-info handler symbol | All 15 examined firmware releases (12 distinct Starfish builds) |
-| Starfish decode-info generation and AV connection callback symbols | All 14 webOS 5–26 releases (11 distinct Starfish builds) |
-| Starfish immersive conversion | All 12 webOS 22–26 releases (9 distinct Starfish builds), plus CX |
-| Native element decoder Atmos flag selection and JSON serialization | All 14 webOS 5–26 releases (14 distinct decoder builds) |
-| Native element sink metadata serialization and forwarding | All 14 webOS 5–26 releases (eight distinct sink builds) |
-| AVProxy decode-info forwarding | All nine distinct proxy builds |
-| AVProxy / AVConnector identities | 14 webOS 5–26 releases, 9 distinct builds per library |
-| AVConnector dispatch and UMS send entry point | All 9 distinct connector builds (12 firmware copies in the later archive; C4/C5 webOS 26 identities from earlier evidence) |
-| Dolby notification machinery | All 15 examined firmware releases |
+✓ Verified across the examined builds of that webOS generation ·
+◐ Verified in a subset of those builds ·
+❓ Not yet verified ·
+✗ Not present in the examined implementation ·
+— Not applicable to that reporting path.
+
+| Stage | 4.5 | 5 | 6 | 22 | 23 | 24 | 25 | 26 |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| GStreamer sink caps-to-immersive assignment | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ |
+| GStreamer decoder message field references | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Player-factory media-info and filter references | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Starfish audio-info handler symbol | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Starfish decode-info generation and AV connection callback symbols | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Starfish immersive conversion | ❓ | ✓ | ❓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Starfish immersive flag check and callback clear | — | ❓ | ❓ | ✓ | ❓ | ❓ | ❓ | ◐ |
+| Native element decoder Atmos flag selection and JSON serialization | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Native element sink metadata serialization and forwarding | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| AVProxy decode-info forwarding | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| AVConnector dispatch and UMS send entry point | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Dolby notification machinery | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+The partial Starfish flag entry on webOS 26 refers to the C4 build
+(shared with C5). A check mark denotes the stated static finding,
+not end-to-end runtime validation. The C9 notification implementation
+uses the separate `tvservice` path. Identical firmware binaries are
+covered by their verified SHA-256 identities; the webOS 26 C4/C5
+proxy and connector identities are from earlier firmware evidence.
 
 In webOS 26, C2–C5 share the same libpf binary. C2/C3 share
 one Starfish binary, while C4/C5 share another. C6 has distinct
