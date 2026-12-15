@@ -48,17 +48,17 @@ and sink-caps findings below identify additional Atmos metadata paths.
 
 ### 2026-12-09 — TrueHD Atmos label correction
 
-TrueHD Atmos passthrough with `immersive=none` and a missing native Dolby Atmos notification was reported
-([#62](https://github.com/josippapez/dts_restore_plus/issues/62)).
-The earlier fix ([#63](https://github.com/josippapez/dts_restore_plus/pull/63))
-corrected the audio-service label by polling after track selection.
+TrueHD Atmos passthrough was reported with `immersive=none` and a
+missing Dolby Atmos notification. Correcting the audio-service label
+addressed the reporting symptom, rather than establishing a native
+metadata path.
 
 ### 2026-12 — Firmware investigation
 
 On C4 (43.21.96, webOS 26), duplicate Dolby notifications were observed.
 On initial playback, a Dolby Vision-only notification could appear,
 followed approximately two seconds later by a combined Dolby Vision and
-Dolby Atmos notification ([#90](https://github.com/josippapez/dts_restore_plus/issues/90)).
+Dolby Atmos notification.
 These observations prompted an investigation of LG's native reporting path.
 
 The C4/C5/C6 investigation identified a separate Atmos reporting path in
@@ -66,7 +66,8 @@ the audio sink and native element decoder, superseding the August
 conclusion. The subsequent firmware comparison established that all five
 HD passthrough allowlisted sink builds report `immersive=ATMOS` when
 the `atmos` caps field contains a readable boolean, irrespective of its
-value. This is the sink-side finding underlying the MAT carrier caps proposal in #91; it does not establish end-to-end reporting on either carrier route.
+value. This establishes the sink-side reporting contract, not end-to-end
+notification behavior for every playback configuration.
 
 The wider investigation also identified a separate native element
 decoder-to-sink metadata path, including on CX and C1. Unlike the
@@ -120,97 +121,6 @@ if (gst_structure_get_boolean(caps_structure, "atmos", &atmos)) {
 The boolean itself is retained in the internal audio information. This
 finding applies to the examined caps-event path.
 
-## Project-side TrueHD MAT carrier caps
-
-The caps-based implementation was proposed in
-[#91](https://github.com/josippapez/dts_restore_plus/pull/91), which is
-closed. It is distinct from the polling implementation in the source
-of this documentation branch. The following comparison is based on
-the #91 patch and the corresponding
-[`research/truehd-atmos-native-caps`](https://github.com/shark300/dts_restore_plus/tree/research/truehd-atmos-native-caps/webos25/restore/src)
-source, not a claim that the proposal is merged or that both routes
-were validated on a TV.
-
-### Caps creation and propagation
-
-In [`gstadecswitch.c`](../restore/src/gstadecswitch.c),
-`gst_adecswitch_factory_for_caps()` selects `truehdmat` for
-`audio/x-true-hd` when `gst_adecswitch_truehd_passthrough()` permits
-the rate, receiver and unmixed eARC route. Otherwise it selects
-`avdec_truehd`. The switch retargets its ghost sink and source pads
-to the selected decoder.
-
-In [`gstdtsdec.c`](../restore/src/gstdtsdec.c),
-`gst_truehd_mat_handle_frame()` opens the carrier through
-`gst_dtsdec_hd_open()`, which calls `lgroute_arm()` and creates the
-FFmpeg `spdif` muxer for `AV_CODEC_ID_TRUEHD`. The route must find
-a unique verified LG `audiosink` before it is armed.
-
-Both routes use `lgroute_carrier_caps()` in
-[`lgroute.c`](../restore/src/lgroute.c), which creates the shared
-192 kHz, 8-channel S16LE MAT carrier caps.
-
-In the #91 proposal, after TrueHD synchronization,
-`truehd_atmos_profile()` in
-[`truehd-atmos.h`](../restore/src/truehd-atmos.h) checks a valid major
-sync for four substreams and the 16-channel spatial presentation bit.
-`gst_truehd_mat_set_caps()` then creates the base carrier caps and
-adds `atmos=(boolean)true` for the detected Atmos profile only.
-
-| Profile observation | Proposed output caps |
-|---|---|
-| Atmos present | Base caps plus `atmos=(boolean)true` |
-| Atmos absent | Base caps without `atmos` |
-| Unknown, before initial caps | Base caps without `atmos` |
-| Unknown, after initial caps | Preserve advertised caps |
-
-The proposal calls `gst_audio_decoder_set_output_caps()` on the
-initial or changed known profile, before writing the current TrueHD
-frame to the muxer. A failed caps update requests the decoder fallback.
-`av_write_frame()` produces carrier data, and
-`gst_audio_decoder_finish_frame()` passes the output through the
-decoder's source path when data is available. Negotiated CAPS travel
-downstream through the switch's ghost source pad; the sink-pad
-`event_probe()` parses the event and uses `caps_match_carrier()`.
-The proposal accepts either the exact base caps or those same caps
-with `atmos=true`, rather than rejecting the latter as another
-format. Unknown profile observations do not replace configured caps;
-the proposal preserves the advertised profile across flushes.
-
-### Route-specific reporting
-
-The proposed caps setter has no `native_es` test. The routes differ
-in renderer setup and buffer treatment, not in the advertised caps
-variant. `lgroute_arm()` selects native ES using the configured or
-switch-selected route; `set_pcm()` controls `pcm-multi-ch` only for
-the PCM bypass. The sink buffer probe configures the converter or
-native ES bypass and applies the route-specific ES flag handling.
-
-| Reporting mechanism | Native ES carrier | PCM carrier |
-|---|---|---|
-| Proposed Atmos caps | Present for detected Atmos | Present for detected Atmos |
-| Original TrueHD profile message and polling correction | Yes, subject to route readiness | No |
-| Separate PCM quality-attribute override | No | `codec=pcm`, `channel=8`, `immersive=none` |
-
-The original implementation uses `gst_dtsdec_hd_set_caps()` without
-the Atmos field. `gst_truehd_mat_report_profile()` posts a private
-`truehdmat-profile` element message only for a known changed profile
-on a ready, unmixed native ES route; the switch consumes it and
-requests the polling-based label correction. The #91 patch removes
-this TrueHD correction, not the separate PCM reporting mechanism.
-
-On the PCM bypass, `buffer_probe()` calls `report_pcm()` after
-converter setup and can repeat the request when the route is mixed.
-`report_pcm()` queues an asynchronous request; `run_request()`
-calls `input_set()` with codec `pcm`, channel `8` and immersive
-`none`, using
-`luna://com.webos.service.audio/tv/setQualityAttribute`.
-This is a second writer to the audio-service metadata, independent
-of the native caps-to-media-info path. It can overwrite the Atmos
-value if its request is applied later to the same pipeline. The
-actual ordering and visible notification outcome on the PCM route
-are not established by the static source trace.
-
 ## Firmware compatibility
 
 | webOS | Atmos caps handling in the examined GStreamer sink path | Native element sink `bAtmos` handling | Dolby popup timer | HD allowlist matches |
@@ -243,20 +153,17 @@ path and Dolby notification machinery described below. The C9 firmware's eight S
 
 ### HD passthrough allowlist
 
-[`w25_pt_sink_verified()`](../restore/init_dts25.sh) checks the SHA-256 of
-`libgstlgaudiosink.so` before the boot script creates
-`/run/dts25/sink-ok`. `verified_sink()` in
-[`lgroute.c`](../restore/src/lgroute.c) requires that marker and the expected
-sink plugin, factory and `pcm-multi-ch` property.
+For comparison, the HD passthrough allowlist identifies
+`libgstlgaudiosink.so` builds by SHA-256.
 
 The seven matching firmware releases contain all five distinct allowlisted
 sink binaries, including the G2 (33.22.95) build. The three other releases
 with the same caps contract (C2/C4 on webOS 24 and C6 on webOS 26) are not
 allowlisted. See [Firmware evidence](#firmware-evidence) for binary identities.
 
-All five allowlisted sink builds have the same examined caps-to-immersive assignment. A hash match establishes sink identity, not the remaining installation or runtime requirements.
-Adding older sink builds to the allowlist or extending MAT transport to
-them is outside the scope of this change.
+All five allowlisted sink builds have the same examined caps-to-immersive
+assignment. A hash match establishes sink identity, not passthrough
+compatibility or runtime notification behavior.
 
 ## GStreamer Atmos reporting
 
@@ -280,7 +187,7 @@ flowchart TD
     LXDEC["webOS 5–6<br/>LX decoder"] --> LX["lxadec_get_atmos()"]
     LGDEC["webOS 22–23<br/>LG decoder"] --> LG["lgadec_get_atmos()"]
     LG --> MSG
-    MAT["Proposed TrueHD MAT caps (#91)<br/>atmos=true when detected"] --> SINK["gst_lg_audio_render_event()<br/>webOS 24–26"]
+    CAPS["GStreamer CAPS event<br/>Readable atmos boolean"] --> SINK["gst_lg_audio_render_event()<br/>webOS 24–26"]
     LX --> MSG["GST_MESSAGE_APPLICATION<br/>media-info: stream-id, immersive"]
     SINK --> MSG
     MSG --> BUS["GstBus message signal<br/>Pipeline::gstBusCallbackHandle"]
@@ -631,8 +538,8 @@ are not interchangeable in the native element sink.
 ### Audio-service reporting
 
 The following separate diagram summarizes the native element reporting
-path in the examined webOS 5–26 firmware, not the GStreamer MAT carrier
-path used by the project. Decoder flag selection and JSON serialization,
+path in the examined webOS 5–26 firmware, distinct from the GStreamer
+caps-event path. Decoder flag selection and JSON serialization,
 sink boolean handling and forwarding, and proxy/connector dispatch
 are confirmed across the corresponding distinct webOS 5–26 builds.
 The notification implementations are verified across the firmware
@@ -788,9 +695,10 @@ establishes the dispatch decisions in these functions, not the runtime
 configuration of every player, the eventual service delivery or the
 exact scheduling of all reconnection and notification callbacks.
 
-The examined older C2/C3 firmware contains the native element immersive metadata handling described above, independently of the later GStreamer sink caps assignment. Using that path from the
-project's GStreamer pipeline has not been demonstrated and is outside
-the scope of this change.
+The examined webOS 22–23 firmware contains the native element immersive
+metadata handling described above, independently of the later GStreamer
+sink caps assignment. This does not establish whether supplying GStreamer
+MAT caps activates the native element reporting path.
 
 ## Dolby notification machinery
 
@@ -892,6 +800,22 @@ The following additional implementation findings apply to C4/C5
 - `pqcontroller`: `videoInfoParser::_parseVideoTimingInfo()` has a
   zero-initialization path that clears the local HDR field.
   On C6, a null `videoInfo` value triggers the reset.
+
+### Runtime notification observation
+
+On C4 (43.21.96, webOS 26), a Luna bus capture during playback with the
+TV's built-in media player on a modified playback build recorded
+`com.webos.service.audio` calling
+`luna://com.webos.notification/createToast`. The request contained a
+combined Dolby Vision and Dolby Atmos message with a localized
+external-audio-device subtitle, `type=light`, `opacity=0.7` and
+`/etc/palm/audiod/light_toast_icon_dolby.png` as its icon. The notification
+service returned `returnValue=true` and a `toastId`.
+
+This confirms the final notification service call and its acceptance in
+that playback configuration. The capture does not identify the initial
+caps or decode-information source, the selected transport mode, or the
+behavior of an unmodified firmware installation.
 
 ## Firmware evidence
 
