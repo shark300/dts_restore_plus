@@ -558,10 +558,6 @@ The following additional implementation findings apply to C4/C5
   zero-initialization path that clears the local HDR field.
   On C6, a null `videoInfo` value triggers the reset.
 
-## Scope of the implementation investigation
-
-The proposed implementation is tracked separately in [#91](https://github.com/josippapez/dts_restore_plus/pull/91). The static sink findings do not establish whether the project's native ES or PCM carrier route delivers the field to the sink, or whether a caps update triggers a notification in either route. No change to the project implementation is described or required by this document.
-
 ## Firmware evidence
 
 SHA-256 and ELF build ID identify the examined binaries. Byte-identical
