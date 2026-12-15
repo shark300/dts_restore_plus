@@ -296,11 +296,14 @@ for `media-info` messages from elements whose names contain
 generates decode information for AVProxy, converting `ATMOS`
 to lowercase `atmos`.
 
-In the C4 build, `generateAudioDecodeInfo()` also checks an
-internal flag. It is initialized true and cleared in
-`avcConnectedCallback()`;
-that callback can regenerate decode information. The original
-member name is unknown. The AVConnector has further conditional
+In the C2 (webOS 22) and C4 (webOS 26) builds,
+`generateAudioDecodeInfo()` checks an internal flag when converting
+`ATMOS` to the outgoing immersive value. For an `ATMOS` input,
+the set flag selects `none`, while the cleared flag selects `atmos`.
+In both builds, `avcConnectedCallback()` clears the flag and can
+regenerate decode information. The C4 flag is initialized true.
+This establishes the same conditional immersive reporting mechanism
+in the two builds. The AVConnector has further conditional
 dispatch paths, including audio-only and connection state checks.
 The exact meaning of every branch and the underlying UMS transport
 internals remain outside the completed trace.
@@ -858,3 +861,13 @@ None of these builds match the HD passthrough allowlist.
 | Emit media audio data observer event (ID `0x0040000e`) | `0xae2f46`–`0xae2f56` |
 | Compare observer event ID | `0xcde8b8` |
 | Read Atmos state byte at offset 32 | `0xcdea28` |
+
+### C2 and C4 Starfish immersive reporting references
+
+| Operation | C2 04.40.93 | C4 43.21.96 |
+|---|---|---|
+| Read internal flag during immersive conversion | `0x48e98` | `0x4e690` |
+| Select `none` when flag is set and input is `ATMOS` | `0x4934a` | `0x4e69a` |
+| Select `atmos` when flag is clear and input is `ATMOS` | `0x48ea2` | `0x4e912` |
+| Clear flag in `avcConnectedCallback()` | `0x49788` | `0x51964` |
+| Regenerate decode information | `0x49874` | `0x51adc` |
