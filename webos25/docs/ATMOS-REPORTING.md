@@ -190,7 +190,7 @@ flowchart TD
     SINK --> MSG
     MSG --> PF["libpf<br/>handleBusApplication / handleAudioInfo"]
     PF --> EV["Audio-info JSON<br/>Callback event 7"]
-    EV --> SF["Starfish<br/>handleAudioInfoEvent / generateAudioDecodeInfo"]
+    EV --> SF["Starfish<br/>handleAudioInfoEvent / generateAudioDecodeInfo<br/>Reset-state gate (webOS 22–26)"]
     SF --> AV["AVProxy / AVConnector<br/>Queued, conditional dispatch"]
     AV --> LS["LSCaller::invokeAsyncCall<br/>UMSConnector::sendMessage"]
     LS --> API["Luna audio service (webOS 5–26)<br/>tv/setQualityAttribute"]
@@ -215,7 +215,10 @@ strings `atmos`, `immersive`, `bAtmos` or `media-info`.
 The C9 player factory contains `Pipeline::handleBusApplication()`
 and `Pipeline::handleAudioInfo()`. The latter dispatches the audio-info
 callback (event 7). On C9, `StarfishMediaAPIs::handleAudioInfoEvent()`
-processes the `track` and `dualMono` JSON fields.
+processes the `track` and `dualMono` JSON fields, without converting
+`immersive` in that handler. The later `generateAudioDecodeInfo()` and
+`avcConnectedCallback()` symbols are absent from the examined C9
+Starfish binary.
 
 The browser media plugin provides an ACB reporting entry point.
 `PlayerBase::handleAudioInfo()` compares the immersive value with
@@ -278,7 +281,7 @@ rather than an end-to-end playback trace for each release.
 |---|---|---|---|
 | 4.5 (C9) | LX decoder: `lxadec_get_atmos()` and `media-info` | Audio-info callback dispatch (event 7); Starfish audio-info handler | `tvservice` |
 | 5 (CX) | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling and immersive conversion | `TV` / `soundSettings` |
-| 6 (C1) | LX decoder: `lxadec_get_atmos()` and `media-info` | Player-factory media-info handling; Starfish audio-info handler and decode-info generation symbols | `TV` / `soundSettings` |
+| 6 (C1) | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling and immersive conversion | `TV` / `soundSettings` |
 | 22–23 | LG decoder: `media-info` with `immersive`; sink forwards the `atmos` boolean in an internal audio event | Media-info handling and immersive conversion | `DolbyManager` |
 | 24–26 | LG sink: readable `atmos` caps boolean assigns `immersive=ATMOS` | Media-info handling and immersive conversion | `DolbyManager` |
 
@@ -319,21 +322,49 @@ source-name test and the corresponding drop path.
 The platform-support diagnostic and `none` value construction are
 present in `Pipeline::handleAudioInfo()` in the examined webOS 5–26
 builds. The CX and C4 traces identify the platform-support gate.
-The Starfish handler consumes audio-info JSON and generates decode
-information for AVProxy, converting `ATMOS` to lowercase `atmos`.
+### Starfish immersive conversion and reset state
 
-In the C2 (webOS 22) and C4 (webOS 26) builds,
-`generateAudioDecodeInfo()` checks an internal flag when converting
-`ATMOS` to the outgoing immersive value. For an `ATMOS` input,
-the set flag selects `none`, while the cleared flag selects `atmos`.
-In both builds, `avcConnectedCallback()` clears the flag and can
-regenerate decode information. The C4 flag is initialized true.
-This establishes the same conditional immersive reporting mechanism
-in the two builds. The shared AVConnector path has additional dispatch
-conditions, verified across all nine distinct connector builds; see
-[AVConnector dispatch](#avconnector-dispatch) below. The internal
-Starfish flag and runtime ordering have not been established for every
-build.
+All 12 distinct Starfish binaries in the firmware sample were examined.
+In every webOS 5–26 build, `handleAudioInfoEvent()` has conditional
+update paths that call `generateAudioDecodeInfo()` and
+`AVProxy::setDecodeInfo()`. The generator compares the incoming
+immersive value with uppercase `ATMOS` and selects lowercase `atmos`
+or `none` for the outgoing decode-info metadata.
+
+| webOS | Generator selects `atmos` when | Reset flag lifecycle | Sound-mode-dependent cached metadata reset |
+|---|---|---|---|
+| 4.5 | — (separate ACB / tvservice path) | — | — |
+| 5–6 | Input is `ATMOS` | Not present in this conversion path | ✗ |
+| 22 | Input is `ATMOS` and reset flag is clear | Initialized true; cleared in AV connection callback | ✗ |
+| 23–26 | Input is `ATMOS` and reset flag is clear | Initialized true; cleared in AV connection callback | ✓ |
+
+In all nine distinct webOS 22–26 Starfish builds, the constructor
+initializes the flag to true. `generateAudioDecodeInfo()` reads it
+both to select the immersive value and to serialize the boolean
+`reset` field of the outgoing decode-info property tree.
+`avcConnectedCallback()` contains the flag-clear operation and a
+conditional path that regenerates and forwards audio decode information.
+The flag's original C++ member name is not recovered; `reset` is the
+verified serialized field name. The downstream interpretation of
+that field and the actual runtime ordering are not established.
+In webOS 5–6, the conversion does not have this flag check, the generator
+does not serialize this reset field, and the connection callback has no
+direct call to the audio decode-info generator.
+
+A separate condition exists in every examined webOS 23–26 build:
+`handleAudioInfoEvent()` compares the cached `tv.model.soundModeType`
+string with `Dolby Atmos`. `handleConfig()` and the optional
+`option/tv.model.soundModeType` load-message field populate the same
+string member. On the applicable handler branch, a nonmatching sound
+mode causes the cached audio-info property tree's `immersive` value to
+be set to `none`. This is distinct from the generator's reset-state
+gate; it is not an unconditional test preceding every AVProxy send.
+The corresponding sound-mode comparison is absent from the examined
+webOS 5, 6 and 22 audio-info handlers.
+
+The shared AVConnector path has additional dispatch conditions,
+verified across all nine distinct connector builds; see
+[AVConnector dispatch](#avconnector-dispatch) below.
 
 The callback registration trace includes
 `AbstractPlayer::registerCallbackFunction()` forwarding to
@@ -356,16 +387,17 @@ playback configuration selects the same player or displays a toast.
 | Player-factory media-info and filter references | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Starfish audio-info handler symbol | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Starfish decode-info generation and AV connection callback symbols | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Starfish immersive conversion | ❓ | ✓ | ❓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Starfish immersive flag check and callback clear | — | ❓ | ❓ | ✓ | ❓ | ❓ | ❓ | ◐ |
+| Starfish audio-info to AVProxy forwarding | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Starfish immersive conversion in decode-info generator | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Starfish reset flag initialization, conversion gate and callback clear | — | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Starfish sound-mode-dependent cached metadata reset | — | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ |
 | Native element decoder Atmos flag selection and JSON serialization | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Native element sink metadata serialization and forwarding | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | AVProxy decode-info forwarding | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | AVConnector dispatch and UMS send entry point | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Dolby notification machinery | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 
-The partial Starfish flag entry on webOS 26 refers to the C4 build
-(shared with C5). A check mark denotes the stated static finding,
+A check mark denotes the stated static finding,
 not end-to-end runtime validation. The C9 notification implementation
 uses the separate `tvservice` path. Identical firmware binaries are
 covered by their verified SHA-256 identities; the webOS 26 C4/C5
