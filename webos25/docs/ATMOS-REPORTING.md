@@ -521,7 +521,8 @@ initialization and connector-selection stages can also prevent dispatch
 before the audio connector is reached.
 
 `ASinkCore::updateMediaInfo()` calls `AudioInfoAD::makeJson()` and
-`AVProxy::setDecodeInfo()`. The proxy forwards the strings to
+`AVProxy::setDecodeInfo()`, confirmed by direct calls in the webOS 22 C2
+and webOS 26 C4 native sink binaries. The proxy forwards the strings to
 `AVConnector::setDecodeInfo()`, which delegates to the string-argument
 overload of `AVConnectorImplementor::setDecodeInfo()`. The queued
 callback invokes the separate no-argument overload, which selects the
@@ -534,11 +535,21 @@ in all nine connector builds:
 The underlying UMS transport implementation and successful delivery
 are not inferred from this send entry point.
 
-In the examined C2 audiod builds,
-`QualityManager::setQualityAttribute()` calls
-`ModuleManager::notifySetImmersiveMode()`; the Dolby manager
-consumes the immersive state. The diagram does not assert that
-all adjacent stages are direct calls or that dispatch always succeeds.
+In all 12 examined webOS 22–26 `audiod` binaries, the Luna-facing
+`QualityManager::setQualityAttribute()` overload calls the JSON overload,
+which calls `ModuleManager::notifySetImmersiveMode()`. The latter iterates
+a module list and dispatches through a virtual function at offset 36
+from the vtable address point, skipping the default interface handler.
+The same slot in each `DolbyManager` vtable resolves to
+`DolbyManager::eventSetImmersiveMode()`, which directly calls
+`DolbyManager::setImmersiveValue()`. This identifies the consumer
+implementation, not a guarantee that the module is registered or that
+a popup is permitted in every runtime configuration.
+
+In both webOS 5 (CX) and webOS 6 (C1), the corresponding direct call
+chain is `TV::setQualityAttribute()` → `TV::setImmersiveValue()`
+→ `TV::startDolbyAtmosVisionPopupTimer()`. WebOS 4.5 uses the separate
+C9 audio-data observer path described below.
 
 The proxy and connector were examined for all 14 firmware releases
 from webOS 5 through 26 (nine distinct builds of each library).
@@ -634,21 +645,33 @@ symbols and the URI `luna://com.webos.notification/createToast`:
 - `DolbyManager::dolbyAtmosVisionPopup()`
 - `DolbyManager::startDolbyAtmosVisionPopupTimer()`
 
-Disassembly of the timer function in each of these builds confirms a
-call to `g_timeout_add()` with a 2000 ms timeout. This includes all five
-examined C2/C3 firmware releases. The timer interval does not establish
-the exact interval between two displayed notifications. In the
-C4 webOS 26 build, the timer logic compares pipeline IDs and
-checks for an existing timer. A timer for the same pipeline
-can remain active, whereas a timer for another pipeline can
-be removed and replaced. Repeated metadata reports therefore
-do not necessarily create a new timer each time.
+Disassembly of the timer function in every examined webOS 5–26
+`audiod` build (CX, C1 and all 12 webOS 22–26 samples) confirms the
+same pipeline-ID and existing-source checks:
 
-The examined CX (webOS 5) and C1 (webOS 6) builds instead contain
+- It compares the length and contents of the incoming pipeline ID with
+  the stored pipeline ID.
+- For the same pipeline with a nonzero timer source ID, it retains the
+  existing timer instead of scheduling another.
+- For a different pipeline with an existing timer, it calls
+  `g_source_remove()` and clears the stored source ID before creating
+  the replacement.
+- With no existing timer, it schedules `g_timeout_add()`, stores the
+  returned source ID and updates the stored pipeline ID.
+
+The configured timeout differs by generation:
+
+| webOS | Timer implementation | Timeout |
+| --- | --- | --- |
+| 5–6 | `TV::startDolbyAtmosVisionPopupTimer()` | 1300 ms |
+| 22–26 | `DolbyManager::startDolbyAtmosVisionPopupTimer()` | 2000 ms |
+
+The examined CX and C1 builds also contain
 `TV::getDolbyPopupStatus()`, `TV::setImmersiveValue()`,
-`TV::startDolbyAtmosVisionPopupTimer()`, `TV::_dolbyPopupTimerCallBack()`
-and `soundSettings::dolbyAtmosVisionPopup()`. Both timer functions call
-`g_timeout_add()` with a 1300 ms timeout.
+`TV::_dolbyPopupTimerCallBack()` and
+`soundSettings::dolbyAtmosVisionPopup()`.
+These timer checks do not establish the exact interval between displayed
+notifications or guarantee that the popup policy will permit a toast.
 
 Neither the earlier TV/soundSettings symbols nor the later DolbyManager
 popup symbols were found in the examined C9 `audiod` binary. Instead,
