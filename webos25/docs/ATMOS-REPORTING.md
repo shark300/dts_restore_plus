@@ -46,7 +46,7 @@ unavailable based on the GStreamer decoder's caps. This conclusion is historical
 not a general limitation of notification reporting: the native element decoder
 and sink-caps findings below identify additional Atmos metadata paths.
 
-### TrueHD Atmos label correction
+### 2026-12-09 — TrueHD Atmos label correction
 
 TrueHD Atmos passthrough with `immersive=none` and a missing native Dolby Atmos notification was reported
 ([#62](https://github.com/josippapez/dts_restore_plus/issues/62)).
