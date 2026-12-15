@@ -351,7 +351,9 @@ playback configuration selects the same player or displays a toast.
 | Starfish audio-info handler symbol | All 15 examined firmware releases (12 distinct Starfish builds) |
 | Starfish decode-info generation and AV connection callback symbols | All 14 webOS 5–26 releases (11 distinct Starfish builds) |
 | Starfish immersive conversion | All 12 webOS 22–26 releases (9 distinct Starfish builds), plus CX |
-| Native element decoder Atmos flag selection | All 14 webOS 5–26 releases (14 distinct decoder builds) |
+| Native element decoder Atmos flag selection and JSON serialization | All 14 webOS 5–26 releases (14 distinct decoder builds) |
+| Native element sink metadata serialization and forwarding | All 14 webOS 5–26 releases (eight distinct sink builds) |
+| AVProxy decode-info forwarding | All nine distinct proxy builds |
 | AVProxy / AVConnector identities | 14 webOS 5–26 releases, 9 distinct builds per library |
 | AVConnector dispatch and UMS send entry point | All 9 distinct connector builds (12 firmware copies in the later archive; C4/C5 webOS 26 identities from earlier evidence) |
 | Dolby notification machinery | All 15 examined firmware releases |
@@ -415,9 +417,10 @@ void DecoderAudio::_updateAtmosInfo() {
 ```
 
 All other codecs clear the flag in the codec-only implementations.
-On the original webOS 26 C4/C5/C6 builds, `_makeDecInfoJson()` reports
-the selected codec as `codec` (using `codecTypeTableRevs`),
-the source codec as `codecSrc`, and the Atmos flag as `bAtmos`.
+In all 14 distinct native element decoder builds, `_makeDecInfoJson()`
+reads the same object member written by `_updateAtmosInfo()` and inserts
+its value as the JSON boolean `bAtmos`. The function also contains the
+selected and source codec reporting fields `codec` and `codecSrc`.
 
 Disassembly of `_updateAtmosInfo()` in every distinct native element
 decoder build establishes the following comparison:
@@ -465,8 +468,9 @@ support.
 
 Disassembly of `/usr/lib/element/libelement-audio-sink.so.1.0.0`
 confirms the same JSON boolean handling across all 14 available
-firmware releases (eight distinct binaries, webOS 5–26). C9 is not
-included in this comparison.
+firmware releases using this native element reporting path (eight distinct
+binaries, webOS 5–26). The C9 audio-data observer implementation is
+described separately in [Dolby notification machinery](#dolby-notification-machinery).
 
 `ASinkCore::setAudioInfo()` processes the `audioInfo.bAtmos` field
 through an internal helper on webOS 5, 6, 22 and 23, and directly
@@ -487,19 +491,19 @@ are not interchangeable in the native element sink.
 
 The following separate diagram summarizes the native element reporting
 path in the examined webOS 5–26 firmware, not the GStreamer MAT carrier
-path used by the project. Native sink boolean handling and the
-AVConnector endpoint are confirmed across this firmware range. The
-detailed native element producer trace is based on the C2 webOS 22, 24
-and 26 builds. The AVConnector dispatch stages are verified in all nine
-distinct connector builds, and the notification implementations are
-verified across the corresponding firmware generations.
+path used by the project. Decoder flag selection and JSON serialization,
+sink boolean handling and forwarding, and proxy/connector dispatch
+are confirmed across the corresponding distinct webOS 5–26 builds.
+The notification implementations are verified across the firmware
+generations, including the separate C9 path.
 
 ```mermaid
 flowchart TD
     DEC["Native element decoder<br/>_updateAtmosInfo / _makeDecInfoJson"] --> JSON["audioInfo.bAtmos"]
     JSON --> SINK["Native element sink<br/>ASinkCore::setAudioInfo"]
-    SINK --> INFO["AudioInfoAD::makeJson<br/>immersive: atmos / none"]
-    INFO --> PROXY["AVProxy::setDecodeInfo()"]
+    SINK --> UPDATE["ASinkCore::updateMediaInfo(true)"]
+    UPDATE --> INFO["AudioInfoAD::makeJson(false)<br/>immersive: atmos / none"]
+    INFO --> PROXY["AVProxy::setDecodeInfo()<br/>Connector presence check"]
     PROXY --> AV["AVConnector::setDecodeInfo()"]
     AV --> IMPL["AVConnectorImplementor::setDecodeInfo()<br/>Initialization check and event queue"]
     IMPL --> ROUTE["Queued callback<br/>JSON classification and connector selection"]
@@ -520,10 +524,22 @@ Arrows describe metadata flow, not necessarily direct calls. The
 initialization and connector-selection stages can also prevent dispatch
 before the audio connector is reached.
 
-`ASinkCore::updateMediaInfo()` calls `AudioInfoAD::makeJson()` and
-`AVProxy::setDecodeInfo()`, confirmed by direct calls in the webOS 22 C2
-and webOS 26 C4 native sink binaries. The proxy forwards the strings to
-`AVConnector::setDecodeInfo()`, which delegates to the string-argument
+`ASinkCore::setAudioInfo()` calls `ASinkCore::updateMediaInfo(true)`
+in all eight distinct native sink builds. `updateMediaInfo()` checks
+that the AVProxy pointer is non-null before processing the update;
+its boolean argument selects the audio (`true`) or video (`false`)
+branch. On the audio branch it calls `AudioInfoAD::makeJson(false)`,
+serializes the JSON with `pbnjson::JValue::stringify()`, and passes the
+`audio` type string and serialized JSON to `AVProxy::setDecodeInfo()`.
+The CX build uses an intermediate unnamed helper for the audio JSON
+construction and serialization; the other builds call those functions
+directly. The normal `makeJson(false)` branch serializes the stored
+immersive string, whereas `makeJson(true)` explicitly emits `none`.
+
+All nine distinct `libav-proxy` builds check that the AVConnector
+pointer is non-null before calling `AVConnector::setDecodeInfo()`
+with the same two string arguments. If the pointer is null, they log
+`avConnector doesn't exist` and do not dispatch. The connector delegates to the string-argument
 overload of `AVConnectorImplementor::setDecodeInfo()`. The queued
 callback invokes the separate no-argument overload, which selects the
 appropriate connector. The audio dispatch path reaches
@@ -558,9 +574,11 @@ group each have byte-identical proxy and connector binaries within
 their respective group. G2 on webOS 25 and C6 on webOS 26 use distinct
 builds. All examined connectors use the same quality-attribute URI.
 This does not establish identical runtime behavior for every configuration.
-The later native comparison archive did not include separate connector
-files for webOS 26 C4/C5; their identities above refer to the earlier
-firmware evidence, not newly extracted copies from that archive.
+The native sink archive contains all 14 firmware copies. The proxy and
+connector archives do not contain separate webOS 26 C4/C5 proxy or
+connector copies; those identities refer to the earlier firmware
+evidence. All eight sink, nine proxy and nine connector identities
+are represented in the examined binaries.
 
 The additional webOS 24 C4, webOS 25 C4/C5 and webOS 26 C6 builds
 also expose a C wrapper, `AVProxySetDecodeInfo()`, in
