@@ -172,8 +172,11 @@ examined webOS 5–26 firmware. The audio-service endpoint is common to
 all nine examined AVConnector builds. The notification implementations
 and timer delays are confirmed in each of the corresponding `audiod`
 builds. The detailed GStreamer forwarding traces are based on CX
-(04.64.00) and C4 (43.21.96); the firmware coverage table below identifies
-which stages were verified more widely. Arrows describe metadata flow
+(04.64.00) and C4 (43.21.96). The component-level comparisons below
+identify findings verified across other builds. Sink message dispatch,
+indirect callbacks and conditional forwarding have not been fully traced
+in every distinct build. Shared message formats do not establish new
+platform support. Arrows describe metadata flow
 rather than necessarily direct calls. The shared AVConnector dispatch
 and UMS send entry point are detailed in the native element reporting
 section below. The UMS transport internals and runtime delivery are not
@@ -371,52 +374,6 @@ The callback registration trace includes
 `Pipeline::registerCallbackFunction()`. These static findings
 explain the reporting mechanism, but do not establish that every
 playback configuration selects the same player or displays a toast.
-
-### Firmware coverage
-
-✓ Verified across the examined builds of that webOS generation ·
-◐ Verified in a subset of those builds ·
-❓ Not yet verified ·
-✗ Not present in the examined implementation ·
-— Not applicable to that reporting path.
-
-| Stage | 4.5 | 5 | 6 | 22 | 23 | 24 | 25 | 26 |
-|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| GStreamer sink caps-to-immersive assignment | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ |
-| GStreamer decoder message field references | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Player-factory media-info and filter references | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Starfish audio-info handler symbol | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Starfish decode-info generation and AV connection callback symbols | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Starfish audio-info to AVProxy forwarding | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Starfish immersive conversion in decode-info generator | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Starfish reset flag initialization, conversion gate and callback clear | — | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Starfish sound-mode-dependent cached metadata reset | — | ✗ | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ |
-| Native element decoder Atmos flag selection and JSON serialization | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Native element sink metadata serialization and forwarding | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| AVProxy decode-info forwarding | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| AVConnector dispatch and UMS send entry point | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Dolby notification machinery | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-
-A check mark denotes the stated static finding,
-not end-to-end runtime validation. The C9 notification implementation
-uses the separate `tvservice` path. Identical firmware binaries are
-covered by their verified SHA-256 identities; the webOS 26 C4/C5
-proxy and connector identities are from earlier firmware evidence.
-
-In webOS 26, C2–C5 share the same libpf binary. C2/C3 share
-one Starfish binary, while C4/C5 share another. C6 has distinct
-builds of both components. The webOS 25 C4/C5 pair also shares
-both components. The remaining examined webOS 22–26 builds
-are distinct. The C9, CX and C1 Starfish binaries are also distinct.
-Binary identities are listed below.
-
-The component-level findings are not a complete end-to-end
-disassembly proof for every release: sink message dispatch,
-indirect callbacks and conditional forwarding have not been
-fully traced in every distinct build. In particular, webOS
-22–23 have the message consumers but lack the later sink
-caps-to-immersive assignment. No new platform support is
-inferred from the shared message format.
 
 ## Native element Atmos reporting
 
@@ -802,7 +759,8 @@ The following additional implementation findings apply to C4/C5
 ## Firmware evidence
 
 SHA-256 and ELF build ID identify the examined binaries. Byte-identical
-builds are listed together. The native element and AV reporting tables
+builds are listed together. The webOS 26 C4/C5 AVProxy and AVConnector
+identities are from earlier firmware evidence. The native element and AV reporting tables
 cover the available binaries; the GStreamer decoder tables cover all examined decoder builds. The PQ
 plugin and pqcontroller tables retain the identities of the original
 C4/C5 (43.21.96) and C6 (43.21.98) investigation.
