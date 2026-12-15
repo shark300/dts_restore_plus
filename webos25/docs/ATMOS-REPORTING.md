@@ -163,13 +163,16 @@ them is outside the scope of this change.
 
 ## GStreamer Atmos reporting
 
-The following diagram summarizes the static metadata-flow investigation.
-The detailed GStreamer producer-to-audio-service trace is based on CX
-(04.64.00) and C4 (43.21.96). Arrows describe metadata flow rather than
-necessarily direct calls. The dashed line terminates at the unresolved transport boundary; the endpoint and its consumers are shown separately.
-The caps branch shows the shared sink contract; the detailed
-message-to-notification trace is based on C4. See the firmware
-coverage table below for the extent of verification.
+The following diagram summarizes the GStreamer reporting paths in the
+examined webOS 5–26 firmware. The audio-service endpoint is common to
+all nine examined AVConnector builds. The notification implementations
+and timer delays are confirmed in each of the corresponding `audiod`
+builds. The detailed GStreamer forwarding traces are based on CX
+(04.64.00) and C4 (43.21.96); the firmware coverage table below identifies
+which stages were verified more widely. Arrows describe metadata flow
+rather than necessarily direct calls. The dashed line terminates at the
+unresolved transport boundary; the endpoint and its consumers are shown
+separately. The earlier webOS 4.5 ACB / tvservice path is shown separately.
 
 ```mermaid
 flowchart TD
@@ -184,10 +187,10 @@ flowchart TD
     EV --> SF["Starfish<br/>handleAudioInfoEvent / generateAudioDecodeInfo"]
     SF --> AV["AVProxy / AVConnector<br/>Conditional metadata dispatch"]
     AV -.-> GAP["Transport connection not fully traced"]
-    API["Luna audio service<br/>tv/setQualityAttribute"]
+    API["Luna audio service (webOS 5–26)<br/>tv/setQualityAttribute"]
     API --> AUD["audiod<br/>Immersive state"]
-    AUD --> OLD["CX: TV / soundSettings<br/>1300 ms timer"]
-    AUD --> NEW["C4: DolbyManager<br/>2000 ms timer"]
+    AUD --> OLD["webOS 5–6: TV / soundSettings<br/>1300 ms timer"]
+    AUD --> NEW["webOS 22–26: DolbyManager<br/>2000 ms timer"]
     OLD --> TOAST["Dolby notification<br/>Subject to popup policy"]
     NEW --> TOAST
 ```
@@ -474,9 +477,13 @@ are not interchangeable in the native element sink.
 
 ### Audio-service reporting
 
-The following separate diagram summarizes the C2 webOS 22, 24
-and 26 findings. This is a native element reporting path, not
-the GStreamer MAT carrier path used by the project.
+The following separate diagram summarizes the native element reporting
+path in the examined webOS 5–26 firmware, not the GStreamer MAT carrier
+path used by the project. Native sink boolean handling and the
+AVConnector endpoint are confirmed across this firmware range. The
+detailed decoder-to-audio-service trace is based on the C2 webOS 22, 24
+and 26 builds; the notification implementations are verified across the
+corresponding firmware generations.
 
 ```mermaid
 flowchart TD
@@ -485,10 +492,12 @@ flowchart TD
     SINK --> INFO["AudioInfoAD::makeJson<br/>immersive: atmos / none"]
     INFO --> AV["AVProxy / AVConnector<br/>Conditional metadata dispatch"]
     AV -.-> GAP["Transport connection not fully traced"]
-    API["Luna audio service<br/>tv/setQualityAttribute"]
-    API --> AUD["audiod<br/>QualityManager / ModuleManager"]
-    AUD --> DOLBY["DolbyManager<br/>Immersive state"]
-    DOLBY --> TOAST["Dolby notification<br/>Subject to popup policy"]
+    API["Luna audio service (webOS 5–26)<br/>tv/setQualityAttribute"]
+    API --> AUD["audiod<br/>Immersive state"]
+    AUD --> OLD["webOS 5–6: TV / soundSettings<br/>1300 ms timer"]
+    AUD --> NEW["webOS 22–26: DolbyManager<br/>2000 ms timer"]
+    OLD --> TOAST["Dolby notification<br/>Subject to popup policy"]
+    NEW --> TOAST
 ```
 
 Arrows describe metadata flow, not necessarily direct calls.
