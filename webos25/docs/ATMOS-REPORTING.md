@@ -255,13 +255,25 @@ flowchart TD
 
 ### Metadata producers and consumers
 
-| Stage | CX 04.64.00 | C4 43.21.96 |
-|---|---|---|
-| GStreamer producer | `_gst_lx_adec_send_media_info()` | `gst_lg_audio_render_event()` |
-| Atmos input | `lxadec_get_atmos()` | Readable `atmos` caps boolean |
-| Application message | `media-info`, `stream-id`, `immersive` | Same format |
-| Consumer | `Pipeline::handleBusApplication()` / `handleAudioInfo()` | Same functions |
-| Notification implementation | `TV` / `soundSettings` | `DolbyManager` |
+The following comparison covers all 15 examined firmware releases.
+The producer column distinguishes the detailed LX decoder traces from
+the sink caps contract established across the newer firmware builds.
+The consumer and notification columns summarize component-level findings,
+rather than an end-to-end playback trace for each release.
+
+| webOS | Releases | GStreamer Atmos metadata producer / sink behavior | Player-factory and Starfish findings | Notification implementation |
+|---|---:|---|---|---|
+| 4.5 (C9) | 1 | LX decoder: `lxadec_get_atmos()` and `media-info` | Audio-info callback dispatch (event 7); Starfish audio-info handler | `tvservice` |
+| 5 (CX) | 1 | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling and immersive conversion | `TV` / `soundSettings` |
+| 6 (C1) | 1 | LX sink: no `atmos` caps field | — | `TV` / `soundSettings` |
+| 22–23 | 2 | LG sink reads the caps boolean without assigning `immersive` in that path | Media-info handling and immersive conversion | `DolbyManager` |
+| 24–26 | 10 | LG sink: readable `atmos` caps boolean assigns `immersive=ATMOS` | Media-info handling and immersive conversion | `DolbyManager` |
+| **Total** | **15** | | | |
+
+The dash denotes a component-level finding not included in this comparison.
+The detailed CX and C4 traces below illustrate the two identified
+GStreamer producer mechanisms. Both use a `media-info` application
+message containing `stream-id` and `immersive`.
 
 On CX, `lxadec_get_atmos()` in `liblxa.so.2.0.0` uses the
 KADP audio decoder API. The LX decoder constructs a `media-info`
