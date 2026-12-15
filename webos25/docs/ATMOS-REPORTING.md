@@ -261,14 +261,13 @@ the sink caps contract established across the newer firmware builds.
 The consumer and notification columns summarize component-level findings,
 rather than an end-to-end playback trace for each release.
 
-| webOS | Releases | GStreamer Atmos metadata producer / sink behavior | Player-factory and Starfish findings | Notification implementation |
-|---|---:|---|---|---|
-| 4.5 (C9) | 1 | LX decoder: `lxadec_get_atmos()` and `media-info` | Audio-info callback dispatch (event 7); Starfish audio-info handler | `tvservice` |
-| 5 (CX) | 1 | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling and immersive conversion | `TV` / `soundSettings` |
-| 6 (C1) | 1 | LX sink: no `atmos` caps field | — | `TV` / `soundSettings` |
-| 22–23 | 2 | LG sink reads the caps boolean without assigning `immersive` in that path | Media-info handling and immersive conversion | `DolbyManager` |
-| 24–26 | 10 | LG sink: readable `atmos` caps boolean assigns `immersive=ATMOS` | Media-info handling and immersive conversion | `DolbyManager` |
-| **Total** | **15** | | | |
+| webOS | GStreamer Atmos metadata producer / sink behavior | Player-factory and Starfish findings | Notification implementation |
+|---|---|---|---|
+| 4.5 (C9) | LX decoder: `lxadec_get_atmos()` and `media-info` | Audio-info callback dispatch (event 7); Starfish audio-info handler | `tvservice` |
+| 5 (CX) | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling and immersive conversion | `TV` / `soundSettings` |
+| 6 (C1) | LX sink: no `atmos` caps field | — | `TV` / `soundSettings` |
+| 22–23 | LG sink reads the caps boolean without assigning `immersive` in that path | Media-info handling and immersive conversion | `DolbyManager` |
+| 24–26 | LG sink: readable `atmos` caps boolean assigns `immersive=ATMOS` | Media-info handling and immersive conversion | `DolbyManager` |
 
 The dash denotes a component-level finding not included in this comparison.
 The detailed CX and C4 traces below illustrate the two identified
