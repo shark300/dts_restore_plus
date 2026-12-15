@@ -116,13 +116,12 @@ finding applies to the examined caps-event path.
 
 ## Firmware compatibility
 
-| webOS | Firmware releases | Atmos caps handling in the examined GStreamer sink path | Native element sink `bAtmos` handling | Dolby popup timer | HD allowlist matches |
-|---|---:|---|---|---|---:|
-| 4.5 | 1 | Field name not present | Not present in examined filesystems | 700 / 1300 ms (`tvservice`) | 0 |
-| 5–6 | 2 | Field name not present | Boolean value | 1300 ms | 0 |
-| 22–23 | 2 | Boolean retained; no `immersive` assignment | Boolean value | 2000 ms | 0 |
-| 24–26 | 10 | Successful boolean read sets `immersive=ATMOS` | Boolean value | 2000 ms | 7 |
-| **Total** | **15** | | | | **7** |
+| webOS | Atmos caps handling in the examined GStreamer sink path | Native element sink `bAtmos` handling | Dolby popup timer | HD allowlist matches |
+|---|---|---|---|---:|
+| 4.5 | Field name not present | Not present in examined filesystems | 700 / 1300 ms (`tvservice`) | 0 |
+| 5–6 | Field name not present | Boolean value | 1300 ms | 0 |
+| 22–23 | Boolean retained; no `immersive` assignment | Boolean value | 2000 ms | 0 |
+| 24–26 | Successful boolean read sets `immersive=ATMOS` | Boolean value | 2000 ms | 7 |
 
 ### Earlier sink implementations
 
