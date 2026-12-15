@@ -146,17 +146,9 @@ In [`gstdtsdec.c`](../restore/src/gstdtsdec.c),
 FFmpeg `spdif` muxer for `AV_CODEC_ID_TRUEHD`. The route must find
 a unique verified LG `audiosink` before it is armed.
 
-Both the PCM bypass and native ES bypass use the base caps returned
-by `lgroute_carrier_caps()` in
-[`lgroute.c`](../restore/src/lgroute.c):
-
-```text
-audio/x-raw, format=(string)S16LE, layout=(string)interleaved,
-rate=(int)192000, channels=(int)8, channel-mask=(bitmask)0x0000000000000c3f,
-acmod=(uint)0, es=(boolean)true, codec-str=(string)mat,
-clock-x4=(boolean)true, data-rate=(int)192000,
-data-channels=(int)8, data-bps=(int)16
-```
+Both routes use `lgroute_carrier_caps()` in
+[`lgroute.c`](../restore/src/lgroute.c), which creates the shared
+192 kHz, 8-channel S16LE MAT carrier caps.
 
 In the #91 proposal, after TrueHD synchronization,
 `truehd_atmos_profile()` in
@@ -429,18 +421,9 @@ calls `gst_bus_add_signal_watch()` and connects the `message` signal
 through `g_signal_connect_data()`. The callback address resolves via
 the ELF GOT relocation to `Pipeline::gstBusCallbackHandle()`.
 That callback checks the message type and dispatches application
-messages through the virtual `handleBusApplication()` slot.
-
-| webOS | Application-message vtable offset from address point |
-|---|---:|
-| 4.5 | 80 |
-| 5–6, 22–24 | 92 |
-| 25–26 | 88 |
-
-The vtable relocations identify the corresponding implementations
-in `Pipeline`, `GenericPipeline` and `CustomPipeline` in every
-build. The generic route below is not a claim that every runtime
-player uses that pipeline type.
+messages to the selected pipeline's `handleBusApplication()`
+implementation. Virtual dispatch was verified for `Pipeline`,
+`GenericPipeline` and `CustomPipeline` in every examined build.
 
 ### Conditional forwarding
 
@@ -711,14 +694,12 @@ are not inferred from this send entry point.
 
 In all 12 examined webOS 22–26 `audiod` binaries, the Luna-facing
 `QualityManager::setQualityAttribute()` overload calls the JSON overload,
-which calls `ModuleManager::notifySetImmersiveMode()`. The latter iterates
-a module list and dispatches through a virtual function at offset 36
-from the vtable address point, skipping the default interface handler.
-The same slot in each `DolbyManager` vtable resolves to
+which calls `ModuleManager::notifySetImmersiveMode()`. The module
+manager notifies registered modules that implement the immersive-mode
+handler. For `DolbyManager`, this dispatch resolves to
 `DolbyManager::eventSetImmersiveMode()`, which directly calls
-`DolbyManager::setImmersiveValue()`. This identifies the consumer
-implementation, not a guarantee that the module is registered or that
-a popup is permitted in every runtime configuration.
+`DolbyManager::setImmersiveValue()`. Notification delivery remains
+subject to module registration and popup policy.
 
 In both webOS 5 (CX) and webOS 6 (C1), the corresponding direct call
 chain is `TV::setQualityAttribute()` → `TV::setImmersiveValue()`
