@@ -475,8 +475,7 @@ and calls `AVProxy::setDecodeInfo()`. The wrapper is an additional
 entry point, not a required stage of the native element path.
 
 The webOS 25 C4/C5 and webOS 26 C6 functions also parse JSON in
-`AudioConnector::setDecodeInformation()`. The wrapper and connector
-instruction references are listed in [Firmware evidence](#firmware-evidence).
+`AudioConnector::setDecodeInformation()`.
 
 The examined older C2/C3 firmware contains the native element immersive metadata handling described above, independently of the later GStreamer sink caps assignment. Using that path from the
 project's GStreamer pipeline has not been demonstrated and is outside
@@ -770,104 +769,3 @@ None of these builds match the HD passthrough allowlist.
 | C5 | `15b688b48def7be299ced7999b78a9108f1c6c158909674a9d7920fdf61dc102` | `08045096fdb2f5731035f9b8335420bb4370d511` |
 | C6 | `cc46f5fe089591837bcda827be90b2c5454eebd77362dc1dc4650c7b417f100b` | `b740ffa9563a9ab731bf84ebf00576362caaf729` |
 
-### C9 LX decoder instruction references
-
-| Operation | Instruction address |
-|---|---|
-| `lxadec_get_atmos()` | `0x6c8c` |
-| Create structure | `0x6ccc` |
-| Set `stream-id` | `0x6ce8` |
-| Set `immersive=none` | `0x6db2` |
-| Set `immersive=ATMOS` | `0x6ed8` |
-| Create application message (`gst_message_new_custom`) | `0x6e6e` |
-| Post message | `0x6e76` |
-
-### C9 browser media plugin instruction references
-
-| Operation in libMediaPlugin.so | Instruction address |
-|---|---|
-| Compare with `none` | `0x3f9b2` |
-| Add `context` | `0x3f9ec` |
-| Add `immersive` | `0x3f9fe` |
-| Add `audio` | `0x3fa0a` |
-| Serialize JSON | `0x3fa10` |
-| Call `PlayerBase::setAcbAudioInfo()` | `0x3fa2e` |
-| Call `Acb::setMediaAudioData()` | `0x3f926` |
-
-### AV wrapper and connector instruction references
-
-| Model and firmware | Wrapper to proxy call | Proxy to connector call | URI address | Async dispatch |
-|---|---|---|---|---|
-| C4 23.23.30 | `0x395c` | `0x621e` | `0x3b714` | `0x1538c` |
-| C4/C5 33.31.69 | `0x395c` | `0x621e` | `0x3f688` | `0x1875c` |
-| C6 43.21.98 | `0x3a7e` | `0x645e` | `0x4b834` | `0x1b5ca` |
-
-### CX and C1 timer instruction references
-
-| Model and firmware | Timeout argument instruction | `g_timeout_add()` call |
-|---|---|---|
-| CX 04.64.00 | `0x9c3ca: movw r0, #1300` | `0x9c3d0` |
-| C1 03.53.45 | `0x208766: movw r0, #1300` | `0x208778` |
-
-### C9 audio notification instruction references
-
-| Operation | Instruction address |
-|---|---|
-| Store Atmos state | `0xcdeb4e` |
-| Load 700 ms timer argument | `0xcdeba4` |
-| Register timer with `API_AUD_TIMER_AddList()` | `0xcdebba` |
-| Update Dolby Atmos information | `0xcdebcc` |
-| Audio timer callback checks Atmos information | `0xcdede0` |
-| Audio timer callback calls `_av_ux_policy_excutePopup()` | `0xcdede4` |
-
-### C9 function and callback references
-
-| Binary | Function or operation | Address |
-|---|---|---|
-| LX decoder | `_gst_lx_adec_send_media_info()` | `0x6c30` |
-| libpf | `Pipeline::handleBusApplication()` | `0x66cb4` |
-| libpf | `Pipeline::handleAudioInfo()` | `0x660d8` |
-| libpf | Audio-info callback dispatch (event 7) | `0x6623a`, `0x66252` |
-| Starfish | `StarfishMediaAPIs::handleAudioInfoEvent()` | `0x43888` |
-| HbbTV plugin | Call `Acb::setMediaAudioData()` | `0x158758` |
-| libAcb | `Acb::setMediaAudioData()` | `0x15c24` |
-| libAcb | `ACB::AcbCore::setMediaAudioData()` | `0xfb5c` |
-
-### C4 43.21.96 GStreamer and Starfish instruction references
-
-| Component | Operation | Address |
-|---|---|---|
-| Sink | Create message structure | `0x176b4` |
-| Sink | Obtain stream ID | `0x176be` |
-| Sink | Read caps boolean | `0x17712` |
-| Sink | Post application message | `0x1778e` |
-| libpf | Check structure name | `0x8b536` |
-| libpf | Check immersive field | `0x8b580` |
-| libpf | Audio-info callback dispatch (event 7) | `0x8ae66`, `0x8ae7e` |
-| Starfish | Check internal flag at byte offset 1036 from `this` | `0x4e690` |
-| Starfish | Clear flag in `avcConnectedCallback()` | `0x51964` |
-
-### C9 TV service instruction references
-
-| Operation | Address |
-|---|---|
-| Load 1300 ms delay | `0xcde9c0` |
-| Register video timer | `0xcde9d6` |
-| Call `xpa_noti_createToast()` | `0x952332` |
-| Read immersive field | `0x76dcc6` |
-| Compare with `none` | `0x76dd04` |
-| Call `interface_sound_setMediaAudioData()` | `0x76dd12` |
-| Call `API_AUDIO_SetMediaAudioData()` | `0xc9fd76` |
-| Emit media audio data observer event (ID `0x0040000e`) | `0xae2f46`–`0xae2f56` |
-| Compare observer event ID | `0xcde8b8` |
-| Read Atmos state byte at offset 32 | `0xcdea28` |
-
-### C2 and C4 Starfish immersive reporting references
-
-| Operation | C2 04.40.93 | C4 43.21.96 |
-|---|---|---|
-| Read internal flag during immersive conversion | `0x48e98` | `0x4e690` |
-| Select `none` when flag is set and input is `ATMOS` | `0x4934a` | `0x4e69a` |
-| Select `atmos` when flag is clear and input is `ATMOS` | `0x48ea2` | `0x4e912` |
-| Clear flag in `avcConnectedCallback()` | `0x49788` | `0x51964` |
-| Regenerate decode information | `0x49874` | `0x51adc` |
