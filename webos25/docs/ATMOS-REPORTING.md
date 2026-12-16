@@ -420,8 +420,8 @@ webOS 5–26 decoder builds. No separate native element decoder was found
 in the examined C9 filesystems.
 
 `Element::DecoderAudio::_updateAtmosInfo()` derives the Atmos flag from
-the numeric codec value; older builds also require a configuration
-condition. The function itself does not inspect Atmos payloads. The codec
+the numeric codec value; the webOS 5, 6 and 22 builds also require
+an Atmos-capable sound-mode type. The function itself does not inspect Atmos payloads. The codec
 names in the original C4/C5/C6 webOS 26 trace are resolved from the
 initializers of `ParamCodec::codecTypeTable` and
 `ParamCodec::codecTypeTableRevs` (string-to-enum and enum-to-string).
@@ -464,18 +464,36 @@ decoder build establishes the following comparison:
 
 | webOS | Examined models | Condition for setting the Atmos flag | Implementation |
 |---|---|---|---|
-| 5–6 | CX, C1 | Codec enum 18, 20, 22 or 24 and internal configuration value equal to 1 | Conditional checks |
-| 22 | C2 | Same codec enum set and configuration condition | Conditional checks |
+| 5–6 | CX, C1 | Codec enum 18, 20, 22 or 24 and sound-mode type `Dolby Atmos` | Conditional checks |
+| 22 | C2 | Same codec enum set and sound-mode type condition | Conditional checks |
 | 23 | C3 | Codec enum 18, 20, 22 or 24 | Jump table |
 | 24–25 | C2, C4, C5, G2 | Same codec enum set | Bitmask, identical function bytes |
 | 26 | C2–C6 | Same codec enum set | Bitmask, identical function bytes |
 
-The webOS 5, 6 and 22 implementations clear the flag when the internal
-configuration value is not 1, even for an Atmos codec enum. They also
-contain a conditional warning path for a BSP `codecDecoded` value that
-should be non-Atmos. In the examined webOS 22 build, `setConfigs()` and
-`_initHandle()` populate this configuration member; its original name
-and exact semantics remain unresolved.
+In all three webOS 5, 6 and 22 decoder builds, the additional condition
+is the configured model sound-mode type, not a second codec detection
+flag. `ParamConfigs::parseJson()` reads `tv.model.soundModeType` from
+the `tv.model` JSON object and converts the string using
+`ParamConfigs::soundModeTable`. Its initializer defines the same mapping
+in all three builds:
+
+| Model sound-mode type | Enum value | `bAtmos` for an Atmos codec |
+|---|---:|---|
+| `LG Sound Engine` | 0 | `false` |
+| `Dolby Atmos` | 1 | `true` |
+| `DTS Virtual X` | 2 | `false` |
+| `max` (sentinel) | 3 | Not accepted as a valid configuration value |
+
+`DecoderAudio::_initHandle()` copies the compiled default value (1)
+from the static initialization data. `DecoderAudio::setConfigs()`
+updates the member on a successful sound-mode parse and logs it as
+`mSoundMode`; a missing or unrecognized sound-mode value takes an error
+path rather than replacing the stored value. `_updateAtmosInfo()`
+clears `bAtmos` when this member is not 1, even for an Atmos codec enum,
+and includes a warning path for a BSP `codecDecoded` value that should
+be non-Atmos. The condition concerns model configuration, not the
+user-selected sound preset. The actual configuration delivered on a
+particular TV is not inferred from the compiled default.
 
 The C3 webOS 23 jump table no longer checks that member. In the examined
 webOS 24–26 builds, the bitmask `0x01540000` selects the same four enum
@@ -491,7 +509,9 @@ string-to-enum mapping.
 The additional decoder condition is absent starting with the examined
 webOS 23 build, one generation before the GStreamer sink begins
 assigning `immersive` from caps on webOS 24. These are independent
-changes in separate reporting paths.
+changes in separate reporting paths. The model sound-mode type is also
+checked in a separate Starfish cached-metadata branch on webOS 23–26,
+as described in [Starfish immersive conversion and reset state](#starfish-immersive-conversion-and-reset-state).
 
 The examined GStreamer decoder (`/usr/lib/gstreamer-1.0/libgstlgaudiodec.so`)
 also exposes E-AC-3 and AC-4 Atmos reporting, including
