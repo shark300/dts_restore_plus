@@ -1,8 +1,6 @@
 # Dolby Atmos reporting — firmware investigation
 
-A December 2026 investigation by shark300 (#93), kept as a snapshot: it is not
-updated with later firmware or code changes. What the code does now is in
-[PASSTHROUGH.md](PASSTHROUGH.md#truehd-atmos-notification).
+A December 2026 firmware investigation by shark300.
 
 ## Background and scope
 
@@ -50,19 +48,19 @@ unavailable based on the GStreamer decoder's caps. This conclusion is historical
 not a general limitation of notification reporting: the native element decoder
 and sink-caps findings below identify additional Atmos metadata paths.
 
-### TrueHD Atmos label correction
+### 2026-12-09 — TrueHD Atmos label correction
 
-TrueHD Atmos passthrough with `immersive=none` and a missing native Dolby Atmos notification was reported
-([#62](https://github.com/josippapez/dts_restore_plus/issues/62)).
-The earlier fix ([#63](https://github.com/josippapez/dts_restore_plus/pull/63))
-corrected the audio-service label by polling after track selection.
+TrueHD Atmos passthrough was reported with `immersive=none` and a
+missing Dolby Atmos notification. Correcting the audio-service label
+addressed the reporting symptom, rather than establishing a native
+metadata path.
 
 ### 2026-12 — Firmware investigation
 
 On C4 (43.21.96, webOS 26), duplicate Dolby notifications were observed.
 On initial playback, a Dolby Vision-only notification could appear,
 followed approximately two seconds later by a combined Dolby Vision and
-Dolby Atmos notification ([#90](https://github.com/josippapez/dts_restore_plus/issues/90)).
+Dolby Atmos notification.
 These observations prompted an investigation of LG's native reporting path.
 
 The C4/C5/C6 investigation identified a separate Atmos reporting path in
@@ -70,36 +68,69 @@ the audio sink and native element decoder, superseding the August
 conclusion. The subsequent firmware comparison established that all five
 HD passthrough allowlisted sink builds report `immersive=ATMOS` when
 the `atmos` caps field contains a readable boolean, irrespective of its
-value. This is the sink-side finding underlying the MAT carrier caps proposal in #91; it does not establish end-to-end reporting on either carrier route.
+value. This establishes the sink-side reporting contract, not end-to-end
+notification behavior for every playback configuration.
 
 The wider investigation also identified a separate native element
 decoder-to-sink metadata path, including on CX and C1. Unlike the
 GStreamer caps path, that path tests the value of the JSON `bAtmos`
 boolean. The traced metadata stages are documented separately below; the older firmware findings do not extend the HD passthrough allowlist.
 
-The GStreamer reporting investigation then traced the CX decoder and
-C4 sink to the same `media-info` application-message format. The
-player-factory and Starfish audio-info handling were also identified
-across the 12 examined webOS 22–26 releases. The detailed C4 trace identifies the message producers and consumers; the transport connection and runtime invocation sequence are not fully resolved.
+The GStreamer reporting investigation identified the same application
+message format in all examined decoder and later sink builds. The bus
+callback, player-factory application-message dispatch and audio-info
+callback were traced across all 11 distinct player-factory builds.
+Starfish audio-info handling was examined across all 12 distinct Starfish
+builds. The subsequent connector
+comparison resolved the queued dispatch, conditional audio-service send
+and UMS send entry point across all nine distinct connector builds.
+Transport internals and the runtime invocation sequence remain outside
+the static trace.
 
 The following sections describe the caps contract, its firmware coverage,
 and the native notification machinery.
 
 ## Caps contract
 
-LG's webOS 24–26 sink reports Atmos whenever the `atmos` caps field is
-present, whatever its value. The contract, with the sink's branch, is in
-[PASSTHROUGH.md](PASSTHROUGH.md#caps-contract).
+In the examined webOS 24–26 LG audio sinks, a successfully read
+`atmos` boolean caps field produces `immersive=ATMOS`, regardless of the
+boolean value.
+For non-Atmos content, **omit the field rather than setting it to false**.
+For Atmos content, supply `atmos=(boolean)true`.
+
+The examined component is `/usr/lib/gstreamer-1.0/libgstlgaudiosink.so`.
+
+In `gst_lg_audio_render_event()`, the branch tests the return value of
+`gst_structure_get_boolean()`, not the boolean it reads. Equivalent
+pseudocode (not original LG source):
+
+```c
+if (gst_structure_get_boolean(caps_structure, "atmos", &atmos)) {
+    audio_info.atmos = atmos;
+    gst_structure_set(info, "immersive", G_TYPE_STRING, "ATMOS", NULL);
+} else {
+    audio_info.atmos = FALSE;
+    gst_structure_set(info, "immersive", G_TYPE_STRING, "none", NULL);
+}
+```
+
+| Caps field | Sink media-info immersive value |
+|---|---|
+| absent | `none` |
+| boolean `false` | `ATMOS` |
+| boolean `true` | `ATMOS` |
+
+The boolean itself is retained in the internal audio information. This
+finding applies to the examined caps-event path.
 
 ## Firmware compatibility
 
-| webOS | Firmware releases | Atmos caps handling in the examined GStreamer sink path | Native element sink `bAtmos` handling | Dolby popup timer | HD allowlist matches |
-|---|---:|---|---|---|---:|
-| 4.5 | 1 | Field name not present | Not present in examined filesystems | 700 / 1300 ms (`tvservice`) | 0 |
-| 5–6 | 2 | Field name not present | Boolean value | 1300 ms | 0 |
-| 22–23 | 2 | Boolean retained; no `immersive` assignment | Boolean value | 2000 ms | 0 |
-| 24–26 | 10 | Successful boolean read sets `immersive=ATMOS` | Boolean value | 2000 ms | 7 |
-| **Total** | **15** | | | | **7** |
+| webOS | Atmos caps handling in the examined GStreamer sink path | Native element sink `bAtmos` handling | Dolby popup timer | HD allowlist matches |
+|---|---|---|---|---:|
+| 4.5 | Field name not present | Not present in examined filesystems | 700 / 1300 ms (`tvservice`) | 0 |
+| 5–6 | Field name not present | Boolean value | 1300 ms | 0 |
+| 22–23 | Stores `atmos` and forwards it in an internal audio event; decoder reports `immersive` | Boolean value | 2000 ms | 0 |
+| 24–26 | Successful boolean read sets `immersive=ATMOS` | Boolean value | 2000 ms | 7 |
 
 ### Earlier sink implementations
 
@@ -110,7 +141,10 @@ information, defaulting to false when the field cannot be read. The
 `immersive=none` are not present in that path. Both firmware releases
 already contain the Dolby notification machinery described below;
 its presence does not imply support for Atmos reporting through MAT
-carrier caps.
+carrier caps. In both builds, `lgao_push_first_event()` references the
+stored `atmos` value when assembling an internal audio event. The event
+also contains fields such as `acmod`, `clock-x4`, `au-length` and
+`sample-number`.
 
 On C9 (webOS 4.5), CX (webOS 5) and C1 (webOS 6), the examined
 `libgstlxaudiosink.so` binaries do not contain the `atmos` caps field
@@ -121,46 +155,53 @@ path and Dolby notification machinery described below. The C9 firmware's eight S
 
 ### HD passthrough allowlist
 
-[`w25_pt_sink_verified()`](../restore/init_dts25.sh) checks the SHA-256 of
-`libgstlgaudiosink.so` before the boot script creates
-`/run/dts25/sink-ok`. `verified_sink()` in
-[`lgroute.c`](../restore/src/lgroute.c) requires that marker and the expected
-sink plugin, factory and `pcm-multi-ch` property.
+For comparison, the HD passthrough allowlist identifies
+`libgstlgaudiosink.so` builds by SHA-256.
 
 The seven matching firmware releases contain all five distinct allowlisted
 sink binaries, including the G2 (33.22.95) build. The three other releases
 with the same caps contract (C2/C4 on webOS 24 and C6 on webOS 26) are not
 allowlisted. See [Firmware evidence](#firmware-evidence) for binary identities.
 
-All five allowlisted sink builds have the same examined caps-to-immersive assignment. A hash match establishes sink identity, not the remaining installation or runtime requirements.
-Adding older sink builds to the allowlist or extending MAT transport to
-them is outside the scope of this change.
+All five allowlisted sink builds have the same examined caps-to-immersive
+assignment. A hash match establishes sink identity, not passthrough
+compatibility or runtime notification behavior.
 
 ## GStreamer Atmos reporting
 
-The following diagram summarizes the static metadata-flow investigation.
-The detailed GStreamer producer-to-audio-service trace is based on CX
-(04.64.00) and C4 (43.21.96). Arrows describe metadata flow rather than
-necessarily direct calls. The dashed line terminates at the unresolved transport boundary; the endpoint and its consumers are shown separately.
-The caps branch shows the shared sink contract; the detailed
-message-to-notification trace is based on C4. See the firmware
-coverage table below for the extent of verification.
+The following diagram summarizes the GStreamer reporting paths in the
+examined webOS 5–26 firmware. The audio-service endpoint is common to
+all nine examined AVConnector builds. The notification implementations
+and timer delays are confirmed in each of the corresponding `audiod`
+builds. The sink application-message dispatch, player-factory bus
+signal registration, virtual forwarding and audio-info callback
+were compared across the corresponding distinct builds. Shared
+message formats do not establish new platform support or the runtime
+selection of a particular pipeline implementation. Arrows describe metadata flow
+rather than necessarily direct calls. The shared AVConnector dispatch
+and UMS send entry point are detailed in the native element reporting
+section below. The UMS transport internals and runtime delivery are not
+established by the static call chain. The earlier webOS 4.5 ACB /
+tvservice path is shown separately.
 
 ```mermaid
 flowchart TD
-    CX["CX / webOS 5<br/>LX decoder"] --> LX["lxadec_get_atmos()"]
-    MAT["Readable atmos caps field<br/>examined webOS 24–26 sinks"] --> SINK["gst_lg_audio_render_event()"]
+    LXDEC["webOS 5–6<br/>LX decoder"] --> LX["lxadec_get_atmos()"]
+    LGDEC["webOS 22–23<br/>LG decoder"] --> LG["lgadec_get_atmos()"]
+    LG --> MSG
+    CAPS["GStreamer CAPS event<br/>Readable atmos boolean"] --> SINK["gst_lg_audio_render_event()<br/>webOS 24–26"]
     LX --> MSG["GST_MESSAGE_APPLICATION<br/>media-info: stream-id, immersive"]
     SINK --> MSG
-    MSG --> PF["libpf<br/>handleBusApplication / handleAudioInfo"]
+    MSG --> BUS["GstBus message signal<br/>Pipeline::gstBusCallbackHandle"]
+    BUS --> PF["libpf<br/>Virtual handleBusApplication / handleAudioInfo"]
     PF --> EV["Audio-info JSON<br/>Callback event 7"]
-    EV --> SF["Starfish<br/>handleAudioInfoEvent / generateAudioDecodeInfo"]
-    SF --> AV["AVProxy / AVConnector<br/>Conditional metadata dispatch"]
-    AV -.-> GAP["Transport connection not fully traced"]
-    API["Luna audio service<br/>tv/setQualityAttribute"]
+    EV --> SF["Starfish<br/>handleAudioInfoEvent / generateAudioDecodeInfo<br/>Reset-state gate (webOS 22–26)"]
+    SF --> AV["AVProxy / AVConnector<br/>Queued, conditional dispatch"]
+    AV --> LS["LSCaller::invokeAsyncCall<br/>UMSConnector::sendMessage"]
+    LS --> API["Luna audio service (webOS 5–26)<br/>tv/setQualityAttribute"]
     API --> AUD["audiod<br/>Immersive state"]
-    AUD --> OLD["CX: TV / soundSettings<br/>1300 ms timer"]
-    AUD --> NEW["C4: DolbyManager<br/>2000 ms timer"]
+    AUD --> OLD["webOS 5–6: TV / soundSettings<br/>1300 ms timer"]
+    AUD --> NEW["webOS 22–26: DolbyManager<br/>2000 ms timer"]
     OLD --> TOAST["Dolby notification<br/>Subject to popup policy"]
     NEW --> TOAST
 ```
@@ -179,7 +220,10 @@ strings `atmos`, `immersive`, `bAtmos` or `media-info`.
 The C9 player factory contains `Pipeline::handleBusApplication()`
 and `Pipeline::handleAudioInfo()`. The latter dispatches the audio-info
 callback (event 7). On C9, `StarfishMediaAPIs::handleAudioInfoEvent()`
-processes the `track` and `dualMono` JSON fields.
+processes the `track` and `dualMono` JSON fields, without converting
+`immersive` in that handler. The later `generateAudioDecodeInfo()` and
+`avcConnectedCallback()` symbols are absent from the examined C9
+Starfish binary.
 
 The browser media plugin provides an ACB reporting entry point.
 `PlayerBase::handleAudioInfo()` compares the immersive value with
@@ -232,45 +276,146 @@ flowchart TD
 
 ### Metadata producers and consumers
 
-| Stage | CX 04.64.00 | C4 43.21.96 |
-|---|---|---|
-| GStreamer producer | `_gst_lx_adec_send_media_info()` | `gst_lg_audio_render_event()` |
-| Atmos input | `lxadec_get_atmos()` | Readable `atmos` caps boolean |
-| Application message | `media-info`, `stream-id`, `immersive` | Same format |
-| Consumer | `Pipeline::handleBusApplication()` / `handleAudioInfo()` | Same functions |
-| Notification implementation | `TV` / `soundSettings` | `DolbyManager` |
+The following comparison covers all 15 examined firmware releases.
+The decoder comparison covers every distinct GStreamer decoder build.
+The producer column describes the identified immersive reporting mechanism.
+The consumer and notification columns summarize component-level findings,
+rather than an end-to-end playback trace for each release.
 
-On CX, `lxadec_get_atmos()` in `liblxa.so.2.0.0` uses the
-KADP audio decoder API. The LX decoder constructs a `media-info`
-structure and posts an application message with `immersive=ATMOS`
-or `none`. On C4, the sink produces the same message from the
-caps-event path instead. The older decoder route is not a claim
-that the project can use TrueHD MAT caps on CX.
+| webOS | GStreamer Atmos metadata producer / sink behavior | Player-factory and Starfish findings | Notification implementation |
+|---|---|---|---|
+| 4.5 (C9) | LX decoder: `lxadec_get_atmos()` and `media-info` | Audio-info callback dispatch (event 7); Starfish audio-info handler | `tvservice` |
+| 5 (CX) | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling and immersive conversion | `TV` / `soundSettings` |
+| 6 (C1) | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling and immersive conversion | `TV` / `soundSettings` |
+| 22–23 | LG decoder: `media-info` with `immersive`; sink forwards the `atmos` boolean in an internal audio event | Media-info handling and immersive conversion | `DolbyManager` |
+| 24–26 | LG sink: readable `atmos` caps boolean assigns `immersive=ATMOS` | Media-info handling and immersive conversion | `DolbyManager` |
 
-The C4 sink creates the message structure, obtains the stream ID,
-reads the caps boolean and posts the application message. Both boolean
-values follow the same successful-read branch. In the C4 `libpf` build,
-the application-message handler checks the structure name and immersive
-field, and the audio-info handler dispatches the audio-info callback
-(event 7).
+Across webOS 4.5–23, the decoder's `send_media_info()` function
+references `media-info`, `stream-id`, `immersive`, `ATMOS` and `none`.
+Across webOS 24–26, the decoder still constructs `media-info` with
+`stream-id`, but the immersive assignments are in the sink's caps-event
+path instead. This comparison covers all distinct decoder builds in
+the firmware sample.
+
+In all five distinct webOS 4.5–23 decoder builds, the
+`send_media_info()` implementation calls `lxadec_get_atmos()`
+(LX) or `lgadec_get_atmos()` (LG), constructs `media-info` and
+posts the application message. On CX, the LX Atmos query uses the
+KADP audio decoder API. The older decoder route does not establish
+support for TrueHD MAT caps on these platforms.
+
+### GStreamer bus dispatch
+
+All eight distinct webOS 24–26 LG audio sink builds contain the
+following operations in the caps-event path of
+`gst_lg_audio_render_event()`:
+
+1. Create a `media-info` structure with `gst_structure_new_empty()`.
+2. Obtain the sink-pad stream ID using `gst_pad_get_stream_id()`
+   and set the `stream-id` field when the ID is available.
+3. Read the caps boolean and assign `immersive=ATMOS` or `none`
+   according to the success of that read.
+4. Construct the message with
+   `gst_message_new_custom(GST_MESSAGE_APPLICATION, sink, info)`
+   (type 16384 / 0x4000) and call `gst_element_post_message()`.
+
+All 14 distinct GStreamer decoder builds also use message type 16384
+and `gst_element_post_message()` in their media-info producer;
+the later decoders do not make the immersive assignment in that
+function.
+
+Across all 11 distinct `libpf` builds (15 firmware releases),
+`Pipeline::connectGstBusCallback()` obtains the pipeline bus,
+calls `gst_bus_add_signal_watch()` and connects the `message` signal
+through `g_signal_connect_data()`. The callback address resolves via
+the ELF GOT relocation to `Pipeline::gstBusCallbackHandle()`.
+That callback checks the message type and dispatches application
+messages to the selected pipeline's `handleBusApplication()`
+implementation. Virtual dispatch was verified for `Pipeline`,
+`GenericPipeline` and `CustomPipeline` in every examined build.
 
 ### Conditional forwarding
 
-The CX and C4 traces identify stream-ID checks, a
-`platformSupportDolbyATMOS` gate and a GenericPipeline filter
-for `media-info` messages from elements whose names contain
-`decproxy`. The Starfish handler consumes audio-info JSON and
-generates decode information for AVProxy, converting `ATMOS`
-to lowercase `atmos`.
+In each examined build, `GenericPipeline::handleBusApplication()`
+checks the message name `media-info`, gets the source object's name,
+and calls `g_strrstr()` for `decproxy`. A matching source name
+takes the drop path; a nonmatching source proceeds to the base
+`Pipeline::handleBusApplication()`. The test is on the actual
+message source, not on whether a decoder elsewhere in the pipeline
+has that name.
 
-In the C4 build, `generateAudioDecodeInfo()` also checks an
-internal flag. It is initialized true and cleared in
-`avcConnectedCallback()`;
-that callback can regenerate decode information. The original
-member name is unknown. The AVConnector has further conditional
-dispatch paths, including audio-only and connection state checks.
-The exact meaning of every branch and the underlying UMS transport
-internals remain outside the completed trace.
+In every `Pipeline::handleBusApplication()` build, the media-info
+branch reads `stream-id` with `gst_structure_get_value()` and
+`g_value_get_string()`, rejecting a null string. The presence of
+`immersive` is sufficient to select the audio-info processing branch,
+independently of the other recognized audio-info fields. It calls
+`TrackInfo::getAudioTrackIndexByStreamId()` and passes the returned
+track index and structure to `Pipeline::handleAudioInfo()`.
+
+`handleAudioInfo()` constructs the audio-info property tree with
+the track index, reads the immersive string when present, and
+serializes the outgoing JSON using `generateJsonString()`. The
+registered callback is invoked, if non-null, with event 7, zero
+timestamp and the serialized JSON. These dispatch operations are
+verified in all 11 distinct builds.
+
+| webOS | Stream-ID lookup | GenericPipeline `decproxy` drop | Platform Atmos support gate |
+|---|---|---|---|
+| 4.5 | Present | Present | Absent |
+| 5–26 | Present | Present | Present |
+
+The webOS 5–26 `handleAudioInfo()` implementations test the
+immersive string length and a one-byte platform-support state
+identified by the `platformSupportDolbyATMOS` diagnostic.
+A nonempty immersive string is retained when the platform flag
+is set; an empty string or cleared flag selects `none`.
+This branch is verified in all ten distinct webOS 5–26
+player-factory builds. C9 does not have that gate in the examined
+handler; its separate notification path is described above.
+
+### Starfish immersive conversion and reset state
+
+All 12 distinct Starfish binaries in the firmware sample were examined.
+In every webOS 5–26 build, `handleAudioInfoEvent()` has conditional
+update paths that call `generateAudioDecodeInfo()` and
+`AVProxy::setDecodeInfo()`. The generator compares the incoming
+immersive value with uppercase `ATMOS` and selects lowercase `atmos`
+or `none` for the outgoing decode-info metadata.
+
+| webOS | Generator selects `atmos` when | Reset flag lifecycle | Sound-mode-dependent cached metadata reset |
+|---|---|---|---|
+| 4.5 | — (separate ACB / tvservice path) | — | — |
+| 5–6 | Input is `ATMOS` | Not present in this conversion path | ✗ |
+| 22 | Input is `ATMOS` and reset flag is clear | Initialized true; cleared in AV connection callback | ✗ |
+| 23–26 | Input is `ATMOS` and reset flag is clear | Initialized true; cleared in AV connection callback | ✓ |
+
+In all nine distinct webOS 22–26 Starfish builds, the constructor
+initializes the flag to true. `generateAudioDecodeInfo()` reads it
+both to select the immersive value and to serialize the boolean
+`reset` field of the outgoing decode-info property tree.
+`avcConnectedCallback()` contains the flag-clear operation and a
+conditional path that regenerates and forwards audio decode information.
+The flag's original C++ member name is not recovered; `reset` is the
+verified serialized field name. The downstream interpretation of
+that field and the actual runtime ordering are not established.
+In webOS 5–6, the conversion does not have this flag check, the generator
+does not serialize this reset field, and the connection callback has no
+direct call to the audio decode-info generator.
+
+A separate condition exists in every examined webOS 23–26 build:
+`handleAudioInfoEvent()` compares the cached `tv.model.soundModeType`
+string with `Dolby Atmos`. `handleConfig()` and the optional
+`option/tv.model.soundModeType` load-message field populate the same
+string member. On the applicable handler branch, a nonmatching sound
+mode causes the cached audio-info property tree's `immersive` value to
+be set to `none`. This is distinct from the generator's reset-state
+gate; it is not an unconditional test preceding every AVProxy send.
+The corresponding sound-mode comparison is absent from the examined
+webOS 5, 6 and 22 audio-info handlers.
+
+The shared AVConnector path has additional dispatch conditions,
+verified across all nine distinct connector builds; see
+[AVConnector dispatch](#avconnector-dispatch) below.
 
 The callback registration trace includes
 `AbstractPlayer::registerCallbackFunction()` forwarding to
@@ -278,45 +423,23 @@ The callback registration trace includes
 explain the reporting mechanism, but do not establish that every
 playback configuration selects the same player or displays a toast.
 
-### Firmware coverage
-
-| Stage | Coverage of static findings |
-|---|---|
-| Caps-to-immersive assignment | All 10 examined webOS 24–26 releases, including all five allowlisted sink builds |
-| Detailed GStreamer message producer trace | C9 05.50.00, CX and C4 43.21.96; the C3 43.21.96 sink is byte-identical to C4 |
-| Player-factory media-info handling | All 12 webOS 22–26 releases (8 distinct libpf builds), plus CX; C9 audio-info callback dispatch |
-| Starfish immersive conversion | All 12 webOS 22–26 releases (9 distinct Starfish builds), plus CX |
-| AVProxy / AVConnector | 14 webOS 5–26 releases, 9 distinct builds per library |
-| Dolby notification machinery | All 15 examined firmware releases |
-
-In webOS 26, C2–C5 share the same libpf binary. C2/C3 share
-one Starfish binary, while C4/C5 share another. C6 has distinct
-builds of both components. The webOS 25 C4/C5 pair also shares
-both components. The remaining examined webOS 22–26 builds
-are distinct. Binary identities are listed below.
-
-The component-level findings are not a complete end-to-end
-disassembly proof for every release: sink message dispatch,
-indirect callbacks and conditional forwarding have not been
-fully traced in every distinct build. In particular, webOS
-22–23 have the message consumers but lack the later sink
-caps-to-immersive assignment. No new platform support is
-inferred from the shared message format.
-
 ## Native element Atmos reporting
 
 ### Decoder metadata
 
 A separate reporting path exists in
-`/usr/lib/element/libelement-audio-decoder.so.1.0.0` on C4/C5 (43.21.96)
-and C6 (43.21.98).
+`/usr/lib/element/libelement-audio-decoder.so.1.0.0` in all 14 examined
+webOS 5–26 decoder builds. No separate native element decoder was found
+in the examined C9 filesystems.
 
-`Element::DecoderAudio::_updateAtmosInfo()` sets the Atmos flag according
-to the selected codec, not by inspecting Atmos payloads. The codec names
-are resolved from the initializers of `ParamCodec::codecTypeTable` and
+`Element::DecoderAudio::_updateAtmosInfo()` derives the Atmos flag from
+the numeric codec value; older builds also require a configuration
+condition. The function itself does not inspect Atmos payloads. The codec
+names in the original C4/C5/C6 webOS 26 trace are resolved from the
+initializers of `ParamCodec::codecTypeTable` and
 `ParamCodec::codecTypeTableRevs` (string-to-enum and enum-to-string).
 
-| Firmware codec name | Atmos flag |
+| Firmware codec name | Atmos flag (webOS 26 C4/C5/C6) |
 |---|---|
 | `ac3` | `false` |
 | `eac3` | `false` |
@@ -330,7 +453,8 @@ are resolved from the initializers of `ParamCodec::codecTypeTable` and
 | `dts_x_p1` | `false` |
 | `dts_x_p2` | `false` |
 
-Equivalent semantic pseudocode (descriptive names, not recovered LG
+Equivalent semantic pseudocode for the original webOS 26 C4/C5/C6
+codec-only implementations (descriptive names, not recovered LG
 source-level member or enum names):
 
 ```cpp
@@ -342,21 +466,45 @@ void DecoderAudio::_updateAtmosInfo() {
 }
 ```
 
-All other codecs clear the flag. On all three models, `_makeDecInfoJson()`
-reports the selected codec as `codec` (using `codecTypeTableRevs`),
-the source codec as `codecSrc`, and the Atmos flag as `bAtmos`.
+All other codecs clear the flag in the codec-only implementations.
+In all 14 distinct native element decoder builds, `_makeDecInfoJson()`
+reads the same object member written by `_updateAtmosInfo()` and inserts
+its value as the JSON boolean `bAtmos`. The function also contains the
+selected and source codec reporting fields `codec` and `codecSrc`.
 
-Across the wider firmware set, `_updateAtmosInfo()` is byte-identical
-within each of the following groups:
+Disassembly of `_updateAtmosInfo()` in every distinct native element
+decoder build establishes the following comparison:
 
-- webOS 24–25: C2, C4, C5 and G2 (five firmware releases).
-- webOS 26: C2–C6 (five firmware releases).
+| webOS | Examined models | Condition for setting the Atmos flag | Implementation |
+|---|---|---|---|
+| 5–6 | CX, C1 | Codec enum 18, 20, 22 or 24 and internal configuration value equal to 1 | Conditional checks |
+| 22 | C2 | Same codec enum set and configuration condition | Conditional checks |
+| 23 | C3 | Codec enum 18, 20, 22 or 24 | Jump table |
+| 24–25 | C2, C4, C5, G2 | Same codec enum set | Bitmask, identical function bytes |
+| 26 | C2–C6 | Same codec enum set | Bitmask, identical function bytes |
 
-The two groups differ in the member offsets used by the function.
-The examined webOS 5/6, 22 and 23 implementations have different
-function bodies. The codec mapping table above applies to the original
-C4/C5/C6 webOS 26 builds; byte identity of the function alone does not
-establish the codec mapping of another binary.
+The webOS 5, 6 and 22 implementations clear the flag when the internal
+configuration value is not 1, even for an Atmos codec enum. They also
+contain a conditional warning path for a BSP `codecDecoded` value that
+should be non-Atmos. In the examined webOS 22 build, `setConfigs()` and
+`_initHandle()` populate this configuration member; its original name
+and exact semantics remain unresolved.
+
+The C3 webOS 23 jump table no longer checks that member. In the examined
+webOS 24–26 builds, the bitmask `0x01540000` selects the same four enum
+values. The webOS 24–25 and webOS 26 implementations differ in their
+member offsets, not in this selection logic.
+
+The codec table initializers in the webOS 22 C2 build also map 18, 20,
+22 and 24 to `eac3_atmos`, `ac4_atmos`, `mat_atmos` and `truehd_atmos`,
+respectively. The same numeric selection is verified in all 14 builds;
+this comparison does not independently establish every build's complete
+string-to-enum mapping.
+
+The additional decoder condition is absent starting with the examined
+webOS 23 build, one generation before the GStreamer sink begins
+assigning `immersive` from caps on webOS 24. These are independent
+changes in separate reporting paths.
 
 The examined GStreamer decoder (`/usr/lib/gstreamer-1.0/libgstlgaudiodec.so`)
 also exposes E-AC-3 and AC-4 Atmos reporting, including
@@ -370,8 +518,9 @@ support.
 
 Disassembly of `/usr/lib/element/libelement-audio-sink.so.1.0.0`
 confirms the same JSON boolean handling across all 14 available
-firmware releases (eight distinct binaries, webOS 5–26). C9 is not
-included in this comparison.
+firmware releases using this native element reporting path (eight distinct
+binaries, webOS 5–26). The C9 audio-data observer implementation is
+described separately in [Dolby notification machinery](#dolby-notification-machinery).
 
 `ASinkCore::setAudioInfo()` processes the `audioInfo.bAtmos` field
 through an internal helper on webOS 5, 6, 22 and 23, and directly
@@ -390,39 +539,81 @@ are not interchangeable in the native element sink.
 
 ### Audio-service reporting
 
-The following separate diagram summarizes the C2 webOS 22, 24
-and 26 findings. This is a native element reporting path, not
-the GStreamer MAT carrier path used by the project.
+The following separate diagram summarizes the native element reporting
+path in the examined webOS 5–26 firmware, distinct from the GStreamer
+caps-event path. Decoder flag selection and JSON serialization,
+sink boolean handling and forwarding, and proxy/connector dispatch
+are confirmed across the corresponding distinct webOS 5–26 builds.
+The notification implementations are verified across the firmware
+generations, including the separate C9 path.
 
 ```mermaid
 flowchart TD
     DEC["Native element decoder<br/>_updateAtmosInfo / _makeDecInfoJson"] --> JSON["audioInfo.bAtmos"]
     JSON --> SINK["Native element sink<br/>ASinkCore::setAudioInfo"]
-    SINK --> INFO["AudioInfoAD::makeJson<br/>immersive: atmos / none"]
-    INFO --> AV["AVProxy / AVConnector<br/>Conditional metadata dispatch"]
-    AV -.-> GAP["Transport connection not fully traced"]
-    API["Luna audio service<br/>tv/setQualityAttribute"]
-    API --> AUD["audiod<br/>QualityManager / ModuleManager"]
-    AUD --> DOLBY["DolbyManager<br/>Immersive state"]
-    DOLBY --> TOAST["Dolby notification<br/>Subject to popup policy"]
+    SINK --> UPDATE["ASinkCore::updateMediaInfo(true)"]
+    UPDATE --> INFO["AudioInfoAD::makeJson(false)<br/>immersive: atmos / none"]
+    INFO --> PROXY["AVProxy::setDecodeInfo()<br/>Connector presence check"]
+    PROXY --> AV["AVConnector::setDecodeInfo()"]
+    AV --> IMPL["AVConnectorImplementor::setDecodeInfo()<br/>Initialization check and event queue"]
+    IMPL --> ROUTE["Queued callback<br/>JSON classification and connector selection"]
+    ROUTE --> AC["AudioConnector::setDecodeInformation()<br/>Cache metadata"]
+    AC --> GATE{"Dispatch conditions satisfied?"}
+    GATE -->|No| HOLD["No immediate quality-attribute request"]
+    GATE -->|Yes| LS["LSCaller::invokeAsyncCall()"]
+    LS --> UMS["UMSConnector::sendMessage()"]
+    UMS --> API["Luna audio service (webOS 5–26)<br/>tv/setQualityAttribute"]
+    API --> AUD["audiod<br/>Immersive state"]
+    AUD --> OLD["webOS 5–6: TV / soundSettings<br/>1300 ms timer"]
+    AUD --> NEW["webOS 22–26: DolbyManager<br/>2000 ms timer"]
+    OLD --> TOAST["Dolby notification<br/>Subject to popup policy"]
+    NEW --> TOAST
 ```
 
-Arrows describe metadata flow, not necessarily direct calls.
-The dashed line terminates at the unresolved transport boundary. The endpoint and its consumers are shown separately.
+Arrows describe metadata flow, not necessarily direct calls. The
+initialization and connector-selection stages can also prevent dispatch
+before the audio connector is reached.
 
-`ASinkCore::updateMediaInfo()` calls `AudioInfoAD::makeJson()` and `AVProxy::setDecodeInfo()`.
-The proxy forwards the strings to `AVConnector::setDecodeInfo()`,
-which delegates through `AVConnectorImplementor::setDecodeInfo()`
-to `AudioConnector::setDecodeInformation()`. The connector uses
-`LSCaller::invokeAsyncCall()` and the same audio-service endpoint
-as the earlier TrueHD label correction:
+`ASinkCore::setAudioInfo()` calls `ASinkCore::updateMediaInfo(true)`
+in all eight distinct native sink builds. `updateMediaInfo()` checks
+that the AVProxy pointer is non-null before processing the update;
+its boolean argument selects the audio (`true`) or video (`false`)
+branch. On the audio branch it calls `AudioInfoAD::makeJson(false)`,
+serializes the JSON with `pbnjson::JValue::stringify()`, and passes the
+`audio` type string and serialized JSON to `AVProxy::setDecodeInfo()`.
+The CX build uses an intermediate unnamed helper for the audio JSON
+construction and serialization; the other builds call those functions
+directly. The normal `makeJson(false)` branch serializes the stored
+immersive string, whereas `makeJson(true)` explicitly emits `none`.
+
+All nine distinct `libav-proxy` builds check that the AVConnector
+pointer is non-null before calling `AVConnector::setDecodeInfo()`
+with the same two string arguments. If the pointer is null, they log
+`avConnector doesn't exist` and do not dispatch. The connector delegates to the string-argument
+overload of `AVConnectorImplementor::setDecodeInfo()`. The queued
+callback invokes the separate no-argument overload, which selects the
+appropriate connector. The audio dispatch path reaches
+`AudioConnector::setDecodeInformation()`, followed conditionally by
+`LSCaller::invokeAsyncCall()` and `UMSConnector::sendMessage()`. The
+quality-attribute URI is resolved via `Audiod::SET_QUALITY_ATTRIBUTE`
+in all nine connector builds:
 `luna://com.webos.service.audio/tv/setQualityAttribute`.
+The underlying UMS transport implementation and successful delivery
+are not inferred from this send entry point.
 
-In the examined C2 audiod builds,
-`QualityManager::setQualityAttribute()` calls
-`ModuleManager::notifySetImmersiveMode()`; the Dolby manager
-consumes the immersive state. The diagram does not assert that
-all adjacent stages are direct calls or that dispatch always succeeds.
+In all 12 examined webOS 22–26 `audiod` binaries, the Luna-facing
+`QualityManager::setQualityAttribute()` overload calls the JSON overload,
+which calls `ModuleManager::notifySetImmersiveMode()`. The module
+manager notifies registered modules that implement the immersive-mode
+handler. For `DolbyManager`, this dispatch resolves to
+`DolbyManager::eventSetImmersiveMode()`, which directly calls
+`DolbyManager::setImmersiveValue()`. Notification delivery remains
+subject to module registration and popup policy.
+
+In both webOS 5 (CX) and webOS 6 (C1), the corresponding direct call
+chain is `TV::setQualityAttribute()` → `TV::setImmersiveValue()`
+→ `TV::startDolbyAtmosVisionPopupTimer()`. WebOS 4.5 uses the separate
+C9 audio-data observer path described below.
 
 The proxy and connector were examined for all 14 firmware releases
 from webOS 5 through 26 (nine distinct builds of each library).
@@ -431,6 +622,11 @@ group each have byte-identical proxy and connector binaries within
 their respective group. G2 on webOS 25 and C6 on webOS 26 use distinct
 builds. All examined connectors use the same quality-attribute URI.
 This does not establish identical runtime behavior for every configuration.
+The native sink archive contains all 14 firmware copies. The proxy and
+connector archives do not contain separate webOS 26 C4/C5 proxy or
+connector copies; those identities refer to the earlier firmware
+evidence. All eight sink, nine proxy and nine connector identities
+are represented in the examined binaries.
 
 The additional webOS 24 C4, webOS 25 C4/C5 and webOS 26 C6 builds
 also expose a C wrapper, `AVProxySetDecodeInfo()`, in
@@ -438,13 +634,73 @@ also expose a C wrapper, `AVProxySetDecodeInfo()`, in
 and calls `AVProxy::setDecodeInfo()`. The wrapper is an additional
 entry point, not a required stage of the native element path.
 
-The webOS 25 C4/C5 and webOS 26 C6 functions also parse JSON in
-`AudioConnector::setDecodeInformation()`. The wrapper and connector
-instruction references are listed in [Firmware evidence](#firmware-evidence).
+### AVConnector dispatch
 
-The examined older C2/C3 firmware contains the native element immersive metadata handling described above, independently of the later GStreamer sink caps assignment. Using that path from the
-project's GStreamer pipeline has not been demonstrated and is outside
-the scope of this change.
+The following conditions are established by comparing the nine distinct
+`libav-connector.so.1.0.0` builds. The check is on the normal decode-info
+update path, not a general statement about every audio-service caller.
+
+- The string-argument `AVConnectorImplementor::setDecodeInfo()` checks
+  `getStatus(1)`. If it is false, the function logs that the implementor
+  is not initialized and returns 1008 before queuing the update.
+- Otherwise it copies both input strings into a mutex-protected queue
+  and schedules the no-argument `setDecodeInfo()` through a GLib main
+  context. CX constructs the GLib timeout source directly; the other
+  builds use `dispatchEvent()` with a zero timeout. The later call is
+  therefore not an unconditional synchronous continuation.
+- The no-argument overload consumes the queued strings and calls
+  `checkJsonSchema()`. All nine implementations check for the top-level
+  `context` key after JSON parsing; the result distinguishes connector
+  selection branches. The dedicated audio branch looks up `audio` and
+  the video branch looks up `video`. A missing connector or invalid
+  input can prevent the dedicated audio dispatch. Some video branches
+  also forward audio information; these are not mutually exclusive
+  end-to-end routes. A separate `surface` content-type branch is also
+  identified in the examined webOS 23–26 implementations. In the
+  examined webOS 22–26 connector builds,
+  the video-related path also checks occupancy of `SUB_SCALER` through
+  `isOccupiedResource()` and can log `Delay connection` instead of
+  advancing the connection. This is a separate resource/connection
+  condition, not a direct Atmos codec check.
+- `AudioConnector::setDecodeInformation()` stores the decode-info string
+  by content type before checking the connection state. A zero state
+  logs `not send` and returns without an immediate service request.
+  All nine builds also contain `_connect()` paths which look up cached
+  audio information and call `updateDecodeInformation()`. Thus withholding
+  an immediate send does not imply that the metadata is discarded.
+
+Additional conditions in the audio connector differ by generation:
+
+| webOS | Immediate send prerequisites beyond initialization and connector selection |
+|---|---|
+| 5–6, 22–23 | Nonzero audio connection state |
+| 24 | Nonzero connection state; skip when audio-only is true, multiview mode is neither empty nor `none`, and an additional constructor-supplied boolean is true |
+| 25 | webOS 24 conditions; valid JSON parsing; skip sink type 64 (`sub_sound` / `mixing_sound`) |
+| 26 | webOS 25 conditions; skip sink type 128 (`sub_sound` / `mixing_sound`) instead |
+
+The additional boolean has not been assigned a recovered source-level
+name. The other two operands of the multiview condition are confirmed
+by the member writes in `AudioConnector::setIsAudioOnly()` and
+`AudioConnector::setMultiviewMode()` in every webOS 24–26 connector
+build. The sink-type enum meanings are confirmed by the
+`convertSinkType()` mappings in the webOS 25 and 26 builds; the numeric
+change is not a change in the named sink types excluded. Both the
+multiview and sink-type suppression branches log the diagnostic
+`setQualityAttribue skipped` (original spelling). The webOS 25–26
+implementations parse the input JSON and access `pipelineInfo`; a failed
+parse returns before the normal metadata update and send path.
+
+Where dispatch is permitted, `LSCaller::invokeAsyncCall()` calls
+`UMSConnector::sendMessage()`, with or without a response callback.
+This call is present in all nine implementations. The investigation
+establishes the dispatch decisions in these functions, not the runtime
+configuration of every player, the eventual service delivery or the
+exact scheduling of all reconnection and notification callbacks.
+
+The examined webOS 22–23 firmware contains the native element immersive
+metadata handling described above, independently of the later GStreamer
+sink caps assignment. This does not establish whether supplying GStreamer
+MAT caps activates the native element reporting path.
 
 ## Dolby notification machinery
 
@@ -456,21 +712,33 @@ symbols and the URI `luna://com.webos.notification/createToast`:
 - `DolbyManager::dolbyAtmosVisionPopup()`
 - `DolbyManager::startDolbyAtmosVisionPopupTimer()`
 
-Disassembly of the timer function in each of these builds confirms a
-call to `g_timeout_add()` with a 2000 ms timeout. This includes all five
-examined C2/C3 firmware releases. The timer interval does not establish
-the exact interval between two displayed notifications. In the
-C4 webOS 26 build, the timer logic compares pipeline IDs and
-checks for an existing timer. A timer for the same pipeline
-can remain active, whereas a timer for another pipeline can
-be removed and replaced. Repeated metadata reports therefore
-do not necessarily create a new timer each time.
+Disassembly of the timer function in every examined webOS 5–26
+`audiod` build (CX, C1 and all 12 webOS 22–26 samples) confirms the
+same pipeline-ID and existing-source checks:
 
-The examined CX (webOS 5) and C1 (webOS 6) builds instead contain
+- It compares the length and contents of the incoming pipeline ID with
+  the stored pipeline ID.
+- For the same pipeline with a nonzero timer source ID, it retains the
+  existing timer instead of scheduling another.
+- For a different pipeline with an existing timer, it calls
+  `g_source_remove()` and clears the stored source ID before creating
+  the replacement.
+- With no existing timer, it schedules `g_timeout_add()`, stores the
+  returned source ID and updates the stored pipeline ID.
+
+The configured timeout differs by generation:
+
+| webOS | Timer implementation | Timeout |
+| --- | --- | --- |
+| 5–6 | `TV::startDolbyAtmosVisionPopupTimer()` | 1300 ms |
+| 22–26 | `DolbyManager::startDolbyAtmosVisionPopupTimer()` | 2000 ms |
+
+The examined CX and C1 builds also contain
 `TV::getDolbyPopupStatus()`, `TV::setImmersiveValue()`,
-`TV::startDolbyAtmosVisionPopupTimer()`, `TV::_dolbyPopupTimerCallBack()`
-and `soundSettings::dolbyAtmosVisionPopup()`. Both timer functions call
-`g_timeout_add()` with a 1300 ms timeout.
+`TV::_dolbyPopupTimerCallBack()` and
+`soundSettings::dolbyAtmosVisionPopup()`.
+These timer checks do not establish the exact interval between displayed
+notifications or guarantee that the popup policy will permit a toast.
 
 Neither the earlier TV/soundSettings symbols nor the later DolbyManager
 popup symbols were found in the examined C9 `audiod` binary. Instead,
@@ -535,17 +803,14 @@ The following additional implementation findings apply to C4/C5
   zero-initialization path that clears the local HDR field.
   On C6, a null `videoInfo` value triggers the reset.
 
-## Scope of the implementation investigation
-
-The proposed implementation is tracked separately in [#91](https://github.com/josippapez/dts_restore_plus/pull/91). The static sink findings do not establish whether the project's native ES or PCM carrier route delivers the field to the sink, or whether a caps update triggers a notification in either route. No change to the project implementation is described or required by this document.
-
 ## Firmware evidence
 
 SHA-256 and ELF build ID identify the examined binaries. Byte-identical
-builds are listed together. The native element and AV reporting tables
-cover the available binaries; the GStreamer decoder, PQ plugin and
-pqcontroller tables retain the identities of the original C4/C5
-(43.21.96) and C6 (43.21.98) investigation.
+builds are listed together. The webOS 26 C4/C5 AVProxy and AVConnector
+identities are from earlier firmware evidence. The native element and AV reporting tables
+cover the available binaries; the GStreamer decoder tables cover all examined decoder builds. The PQ
+plugin and pqcontroller tables retain the identities of the original
+C4/C5 (43.21.96) and C6 (43.21.98) investigation.
 
 ### `/usr/lib/gstreamer-1.0/libgstlgaudiosink.so`
 
@@ -577,6 +842,8 @@ None of these builds match the HD passthrough allowlist.
 | Model and firmware | webOS | SHA-256 | ELF build ID |
 |---|---|---|---|
 | C9 05.50.00 | 4.5 | `4568a172061982870fd8527715b506a8e7749ed42d485b5ed3721fa9f94f6372` | `39f494500e986eb8b318589fef57c0367d43bd5a` |
+| CX 04.64.00 | 5 | `ae11095d4496f65037ce9a36dae913e09f3249519e201f7cfb4a3905434c2c6f` | `73de7d71fc0edeef543dbc3132319288a00e44af` |
+| C1 03.53.45 | 6 | `e1f1e251ccfdb7317c29d18ff967bb9c4a645feb91c962c0e84bec5893c15b4c` | `513b20b28bb890c72d99c02f6167bc827446e27e` |
 
 ### `/usr/lib/element/libelement-audio-decoder.so.1.0.0`
 
@@ -614,6 +881,9 @@ None of these builds match the HD passthrough allowlist.
 
 | Model and firmware | webOS | SHA-256 | ELF build ID |
 |---|---|---|---|
+| C9 05.50.00 | 4.5 | `628f52f3d0f5c7211779b8ea6042aecc3f4a98c4ead9a0575ff9a843b744f1bb` | `72bbdfdb9d808d9b35cf2374194a0ba7af84807a` |
+| CX 04.64.00 | 5 | `633df77bf53f383696df8dcb9aad070a367a2f24081e4aca88f4b843164433c2` | `e0059080cedc33c6eeb0515b80b49f7d5c1968fb` |
+| C1 03.53.45 | 6 | `603bdfef9b52548ebfcba51a6a9d30db080f76355b2c876efa641675b69cc8b6` | `323fdf0ea352562d8eae0a5fb436a4134ee43fb9` |
 | C2 04.40.93 | 22 | `6c51dba6ac68cf3c5d7350b6a1cc28970324a1cbdc46062db1613d963cd5d016` | `d6abe61cc1526da19644666eb7a9f2bc9b3f95d1` |
 | C3 13.40.76 | 23 | `b2c44284deb0fa6c1806937f2570b23e415894c6c32ac00bbf1d0e8f7b4b1fcc` | `24b92eb293a7b7a8674700dcd0136e9912d93163` |
 | C2 23.25.55 | 24 | `bb4572801b43d56f2b395e03b6ae562996f48defb8bafbec76358dc69b29a262` | `6398a0dfeffa462c96a778bb9e8ffe576a55dac5` |
@@ -627,6 +897,9 @@ None of these builds match the HD passthrough allowlist.
 
 | Model and firmware | webOS | SHA-256 | ELF build ID |
 |---|---|---|---|
+| C9 05.50.00 | 4.5 | `19d9d60de81e15a84b39d284e9f7ebaa17aac90bfd426b88d4b55220b48d073f` | `2daa5cbb3175ce7d0d6f206f856144459b3feec4` |
+| CX 04.64.00 | 5 | `824221ff6d5be28c62426584b3b3f3c7e13a92ca9e1709cdcba0afcd748c9ee2` | `604125edfb142e591e736ffa547a3e827e708011` |
+| C1 03.53.45 | 6 | `b64ad0020c362bd4407dcb51d507f12d471c1cfb490205a155933d5c8b70415b` | `b2209927174e274818fee797f5fd7564269d83ba` |
 | C2 04.40.93 | 22 | `104b8438b09150b12f645df2d14b839eb0094da5b43f292ab81a353a174ba9e5` | `f34fc950f7b29d8bf5eb4d9e6a387989cdb01523` |
 | C3 13.40.76 | 23 | `e6ef86beaddcaf9427860fca703cfafb90db19139a46142e41668070b02d4221` | `ab5267dcda4562294d2f13ee6298ab8606aa910f` |
 | C2 23.25.55 | 24 | `5320077cd6c8b532801990d2992314364ba996554f99620d532a6b4f3f619bec` | `b9d13206b6fad713e0b731cd7994f83bcee03369` |
@@ -677,11 +950,19 @@ None of these builds match the HD passthrough allowlist.
 
 ### `/usr/lib/gstreamer-1.0/libgstlgaudiodec.so`
 
-| Model | SHA-256 | ELF build ID |
-|---|---|---|
-| C4 | `9f562514c7b87120b6ccae05f2955a0dee40f4287a7824c11ab5a6afc302cc16` | `2193f2863f61a63adc3a12f35b1ab97cde1b9546` |
-| C5 | `319498ec5460a94839eb8225d5cdd76bfb86aa518e8b627069df5d90f4d21f77` | `427c751d40eb69b641741eefa7eed51689245e97` |
-| C6 | `c60e797dc7fbf9c8b6999dca7e9f83b57b842d5f6482e650cb0d2417c8a39849` | `e227dd20e371bba26d5997cd68a7ccd0c6a0ecd5` |
+| Model and firmware | webOS | SHA-256 | ELF build ID |
+|---|---|---|---|
+| C2 04.40.93 | 22 | `3be7e2fd06306740519d7d9672f38de04f5235cb79cb405aaf04b9ae7bf85a22` | `f740bf9f63fe5ec430d341ee4c6d7e30981bae4b` |
+| C3 13.40.76 | 23 | `887421c88c2563e4ff342e00c0b5ce8f784cea55e73a5561b286cb1de2662299` | `8fbd4275ff61c878308f10aabb047f4154067023` |
+| C2 23.25.55 | 24 | `8636d0d14695fb8b43334ee86f52a49185339bf849a98f3f23351ac30af8c883` | `d8133c5487609a29b9ba4725b9f2179f951599f9` |
+| C4 23.23.30 | 24 | `a0dbbbe89c093f52797c7a7b53feab41ebed03a0ad21047120f8147ee267ab51` | `db92fa7cc5bfd93938b94b23aa87ad9a539d5d10` |
+| C4 33.31.69 | 25 | `6675328d8a1c642bd49321844fd348fb8a387d17828218580008c8b6eb2e4abc` | `dc3c58c746aec9887c87cf74ae71641c53172884` |
+| C5 33.31.69 | 25 | `84db367e1ea3eeb4b589bf63910140cfd43ea77f2db124ae6882fbee8ebb6bb7` | `643a536fb3a24892c4e0cad547492831c3ae243e` |
+| G2 33.22.95 | 25 | `d90583accf41a14544fd243b258b9c20a7538b65e9bd3de4d67c854f6dd09720` | `d1f03f6acd18b16c59d846a12a1c9acbbfa5b538` |
+| C2 43.21.94 | 26 | `f49f1cf275b4c4e9440ad9ead37bfba62be634cb293d41cbf427ca70f249a942` | `20e4527784998a18b8e23385654600188bafa666` |
+| C3/C4 43.21.96 | 26 | `9f562514c7b87120b6ccae05f2955a0dee40f4287a7824c11ab5a6afc302cc16` | `2193f2863f61a63adc3a12f35b1ab97cde1b9546` |
+| C5 43.21.96 | 26 | `319498ec5460a94839eb8225d5cdd76bfb86aa518e8b627069df5d90f4d21f77` | `427c751d40eb69b641741eefa7eed51689245e97` |
+| C6 43.21.98 | 26 | `c60e797dc7fbf9c8b6999dca7e9f83b57b842d5f6482e650cb0d2417c8a39849` | `e227dd20e371bba26d5997cd68a7ccd0c6a0ecd5` |
 
 ### `/usr/sbin/audiod`
 
@@ -709,7 +990,6 @@ None of these builds match the HD passthrough allowlist.
 |---|---|---|
 | `liblxa.so.2.0.0` | `ebb438aab11f3847f05df7c0e8a2f06af4130d47398106aab8dc21571e604bee` | `eb69b14670b6808ef169c54c4b9a93c35b64fbc6` |
 | `libpf-1.0.so.1.0.0` | `628f52f3d0f5c7211779b8ea6042aecc3f4a98c4ead9a0575ff9a843b744f1bb` | `72bbdfdb9d808d9b35cf2374194a0ba7af84807a` |
-| `starfish-media-pipeline` | `19d9d60de81e15a84b39d284e9f7ebaa17aac90bfd426b88d4b55220b48d073f` | `2daa5cbb3175ce7d0d6f206f856144459b3feec4` |
 | `libMediaPlugin.so` | `f3b189b7d725330569f9f692649bc899e42eafe0f020099ded730cef85897264` | `61fc0c6b9482010c4d25a555837e90450a0e232f` |
 | `libHbbtv2Plugin.so` | `3869046beda2d6568d606b08be783db4f0c933a8f79b86d19ebb2f61a8b0dee7` | `a74d6eb9dcbc45b2c13932a22b583038e8220c58` |
 | `libAcb.so.1.0.0` | `1e42cf8db6db9c9f7d955c96443d19f70c4f71b86b7595e93e1cdd566839003a` | `576964228923294a3816a54247988fc86b9381ad` |
@@ -738,94 +1018,3 @@ None of these builds match the HD passthrough allowlist.
 | C5 | `15b688b48def7be299ced7999b78a9108f1c6c158909674a9d7920fdf61dc102` | `08045096fdb2f5731035f9b8335420bb4370d511` |
 | C6 | `cc46f5fe089591837bcda827be90b2c5454eebd77362dc1dc4650c7b417f100b` | `b740ffa9563a9ab731bf84ebf00576362caaf729` |
 
-### C9 LX decoder instruction references
-
-| Operation | Instruction address |
-|---|---|
-| `lxadec_get_atmos()` | `0x6c8c` |
-| Create structure | `0x6ccc` |
-| Set `stream-id` | `0x6ce8` |
-| Set `immersive=none` | `0x6db2` |
-| Set `immersive=ATMOS` | `0x6ed8` |
-| Create application message (`gst_message_new_custom`) | `0x6e6e` |
-| Post message | `0x6e76` |
-
-### C9 browser media plugin instruction references
-
-| Operation in libMediaPlugin.so | Instruction address |
-|---|---|
-| Compare with `none` | `0x3f9b2` |
-| Add `context` | `0x3f9ec` |
-| Add `immersive` | `0x3f9fe` |
-| Add `audio` | `0x3fa0a` |
-| Serialize JSON | `0x3fa10` |
-| Call `PlayerBase::setAcbAudioInfo()` | `0x3fa2e` |
-| Call `Acb::setMediaAudioData()` | `0x3f926` |
-
-### AV wrapper and connector instruction references
-
-| Model and firmware | Wrapper to proxy call | Proxy to connector call | URI address | Async dispatch |
-|---|---|---|---|---|
-| C4 23.23.30 | `0x395c` | `0x621e` | `0x3b714` | `0x1538c` |
-| C4/C5 33.31.69 | `0x395c` | `0x621e` | `0x3f688` | `0x1875c` |
-| C6 43.21.98 | `0x3a7e` | `0x645e` | `0x4b834` | `0x1b5ca` |
-
-### CX and C1 timer instruction references
-
-| Model and firmware | Timeout argument instruction | `g_timeout_add()` call |
-|---|---|---|
-| CX 04.64.00 | `0x9c3ca: movw r0, #1300` | `0x9c3d0` |
-| C1 03.53.45 | `0x208766: movw r0, #1300` | `0x208778` |
-
-### C9 audio notification instruction references
-
-| Operation | Instruction address |
-|---|---|
-| Store Atmos state | `0xcdeb4e` |
-| Load 700 ms timer argument | `0xcdeba4` |
-| Register timer with `API_AUD_TIMER_AddList()` | `0xcdebba` |
-| Update Dolby Atmos information | `0xcdebcc` |
-| Audio timer callback checks Atmos information | `0xcdede0` |
-| Audio timer callback calls `_av_ux_policy_excutePopup()` | `0xcdede4` |
-
-### C9 function and callback references
-
-| Binary | Function or operation | Address |
-|---|---|---|
-| LX decoder | `_gst_lx_adec_send_media_info()` | `0x6c30` |
-| libpf | `Pipeline::handleBusApplication()` | `0x66cb4` |
-| libpf | `Pipeline::handleAudioInfo()` | `0x660d8` |
-| libpf | Audio-info callback dispatch (event 7) | `0x6623a`, `0x66252` |
-| Starfish | `StarfishMediaAPIs::handleAudioInfoEvent()` | `0x43888` |
-| HbbTV plugin | Call `Acb::setMediaAudioData()` | `0x158758` |
-| libAcb | `Acb::setMediaAudioData()` | `0x15c24` |
-| libAcb | `ACB::AcbCore::setMediaAudioData()` | `0xfb5c` |
-
-### C4 43.21.96 GStreamer and Starfish instruction references
-
-| Component | Operation | Address |
-|---|---|---|
-| Sink | Create message structure | `0x176b4` |
-| Sink | Obtain stream ID | `0x176be` |
-| Sink | Read caps boolean | `0x17712` |
-| Sink | Post application message | `0x1778e` |
-| libpf | Check structure name | `0x8b536` |
-| libpf | Check immersive field | `0x8b580` |
-| libpf | Audio-info callback dispatch (event 7) | `0x8ae66`, `0x8ae7e` |
-| Starfish | Check internal flag at byte offset 1036 from `this` | `0x4e690` |
-| Starfish | Clear flag in `avcConnectedCallback()` | `0x51964` |
-
-### C9 TV service instruction references
-
-| Operation | Address |
-|---|---|
-| Load 1300 ms delay | `0xcde9c0` |
-| Register video timer | `0xcde9d6` |
-| Call `xpa_noti_createToast()` | `0x952332` |
-| Read immersive field | `0x76dcc6` |
-| Compare with `none` | `0x76dd04` |
-| Call `interface_sound_setMediaAudioData()` | `0x76dd12` |
-| Call `API_AUDIO_SetMediaAudioData()` | `0xc9fd76` |
-| Emit media audio data observer event (ID `0x0040000e`) | `0xae2f46`–`0xae2f56` |
-| Compare observer event ID | `0xcde8b8` |
-| Read Atmos state byte at offset 32 | `0xcdea28` |
