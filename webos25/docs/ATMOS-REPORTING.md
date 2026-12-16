@@ -213,9 +213,11 @@ processes the `track` and `dualMono` JSON fields, without converting
 Starfish binary.
 
 The browser media plugin provides an ACB reporting entry point.
-`PlayerBase::handleAudioInfo()` compares the immersive value with
-`none` and returns early for that value. For other values it
-constructs JSON with a context identifier and an audio object:
+`MediaClient::onAudioInfo()` conditionally dispatches to
+`PlayerBase::handleAudioInfo()`, as confirmed by the PlayerBase and
+derived-class vtables. The latter compares the immersive value with
+`none` and returns early for that value. For other values it constructs
+JSON with a context identifier and an audio object:
 
 ```json
 {
@@ -226,15 +228,25 @@ constructs JSON with a context identifier and an audio object:
 }
 ```
 
-The HbbTV plugin also calls `Acb::setMediaAudioData()`.
-The ACB library contains `Acb::setMediaAudioData()` and
-`ACB::AcbCore::setMediaAudioData()`.
-The service URI fragments `luna://com.webos.service.acb` and
-`/setAudioInfo` occur in libAcb; `luna://com.webos.service.tv.sound`
-and `/setMediaAudioData` occur in AcbService.
+`PlayerBase::setAcbAudioInfo()` calls `Acb::setMediaAudioData()`.
+The HbbTV plugin also calls this method. In libAcb, the method calls
+`ACB::AcbCore::setMediaAudioData()`, which parses the input, adds
+`appId`, `pipelineId` and the `audioInfo` object to the request,
+and calls `LSClient::callAsync()` using
+`luna://com.webos.service.acb/setAudioInfo`.
 
-The following diagram groups the identified C9 reporting stages by
-component. Arrows denote the recorded local metadata or call paths.
+In AcbService, `setAudioInfo()` parses the request and binds
+`setAudioInfoMsgHandler()` to a task. The handler obtains a
+`SetAITask` through the ACB object's task-creation interface and
+submits it to the task manager. The task dispatch in
+`TaskMgr::doNextTask()` calls `doAudioInfoTask()`.
+That function updates the ACB clone's audio information and
+conditionally dispatches an action through `TaskMgr::doAction()`.
+The action dispatcher can call `RendererMgr::setAudioInfo()`;
+the latter obtains the audio-info parameter from the clone,
+rejects an empty parameter, and calls `LSClient::callAsync()` with
+`luna://com.webos.service.tv.sound/setMediaAudioData`.
+`RendererMgr::retryAudioInfo()` also uses that endpoint.
 
 ```mermaid
 flowchart TD
@@ -245,12 +257,20 @@ flowchart TD
     subgraph PF["Player factory"]
         AI["Pipeline::handleAudioInfo"] --> EV["Callback event 7"]
     end
+    MSG --> AI
+    EV --> SF["Starfish audio-info handler"]
     subgraph BROWSER["Browser MediaPlugin"]
-        H["PlayerBase::handleAudioInfo"] --> J["context / audio.immersive"]
+        MC["MediaClient::onAudioInfo"] --> H["PlayerBase::handleAudioInfo"]
+        H --> J["context / audio.immersive"]
         J --> A["PlayerBase::setAcbAudioInfo"]
-        A --> ACB["Acb::setMediaAudioData"]
     end
+    A --> ACB["Acb::setMediaAudioData"]
     HBB["HbbTV MediaPlayer::setMediaAudioData"] --> ACB
+    ACB --> LUNA["ACB /setAudioInfo"]
+    LUNA --> AS["AcbService / SetAITask"]
+    AS --> TM["TaskMgr::doAudioInfoTask"]
+    TM --> RM["RendererMgr::setAudioInfo"]
+    RM --> TVL["tv.sound /setMediaAudioData"]
     subgraph TV["tvservice"]
         HANDLER["handler_sound_setMediaAudioData"] --> IFACE["interface_sound_setMediaAudioData"]
         IFACE --> API["API_AUDIO_SetMediaAudioData"]
@@ -258,8 +278,16 @@ flowchart TD
         OBS --> POLICY["observerpolicy_ux_policy_toastPopUpForDolby"]
         POLICY --> TIMER["700 ms audio timer"]
         TIMER --> POP["_av_ux_policy_excutePopup"]
+        POP --> TOAST["xpa_noti_createToast"]
     end
+    TVL --> HANDLER
 ```
+
+The GStreamer/player-factory and browser-client audio-info paths are
+shown separately because the delivery of event 7 through the media
+server to the browser's `MediaClient::onAudioInfo()` has not been
+established. The ACB-to-tvservice request path is identified by the
+call targets and the constructed service endpoints.
 
 ### Metadata producers and consumers
 
@@ -740,12 +768,50 @@ The configured timeout differs by generation:
 | 5–6 | `TV::startDolbyAtmosVisionPopupTimer()` | 1300 ms |
 | 22–26 | `DolbyManager::startDolbyAtmosVisionPopupTimer()` | 2000 ms |
 
-The examined CX and C1 builds also contain
-`TV::getDolbyPopupStatus()`, `TV::setImmersiveValue()`,
-`TV::_dolbyPopupTimerCallBack()` and
-`soundSettings::dolbyAtmosVisionPopup()`.
-These timer checks do not establish the exact interval between displayed
-notifications or guarantee that the popup policy will permit a toast.
+### Timer callback and notification dispatch
+
+The callback and subsequent popup dispatch have been traced in all 14
+examined webOS 5–26 `audiod` binaries.
+
+- The callback checks notification-server availability. In webOS 5–6 it
+  calls `soundSettings::getNotificationServerStatus()`; in webOS
+  22–26 it reads the same member used by DolbyManager's notification
+  server status getter and setter.
+- When the server is unavailable, it calls `reserveToShowDolbyPopup()`
+  instead of immediately calling `dolbyAtmosVisionPopup()`.
+  `showReservedDolbyPopup()` can subsequently invoke the same popup
+  policy.
+- The popup policy retrieves the active Dolby pipeline ID and
+  `getDolbyPopupStatus()`, evaluates the audio-output conditions,
+  and obtains the message through `getToastPopupMessage()`.
+  All builds check `getDolbyPopupDisplay()` in the relevant
+  display-policy branch; a false display status takes the no-popup path.
+- The light-toast payload is constructed with `message`, `type`
+  (value `light`), `iconUrl` and `opacity`. The CX implementation
+  references `DolbyVision_toast_bk_160.png`; the later examined
+  implementations reference `light_toast_icon_dolby.png` in the
+  corresponding Dolby payload construction.
+- CX serializes the payload and calls `LSCallOneReply()` from
+  `soundSettings::dolbyAtmosVisionPopup()` itself. C1 and every
+  webOS 22–26 build dispatch the constructed payload through the
+  virtual `showDolbypopup()` method, which serializes the JSON and
+  calls `LSCallOneReply()` for the toast notification.
+
+In all these builds the toast endpoint is
+`luna://com.webos.notification/createToast`.
+
+| webOS | Popup policy implementation | Additional audio-output capability checks identified |
+|---|---|---|
+| 5 | `soundSettings::dolbyAtmosVisionPopup()` | Active sound output |
+| 6 | `soundSettings::dolbyAtmosVisionPopup()` | TV Atmos support |
+| 22 | `DolbyManager::dolbyAtmosVisionPopup()` | TV and ARC Atmos support |
+| 23 | `DolbyManager::dolbyAtmosVisionPopup()` | TV, ARC and WOWCAST Atmos support |
+| 24; 25 (G2) | `DolbyManager::dolbyAtmosVisionPopup()` | TV, ARC, WOWCAST and Bluetooth Dolby Atmos support |
+| 25 (C4/C5); 26 | `DolbyManager::dolbyAtmosVisionPopup()` | TV, ARC, WOWCAST and Atmos-capable Bluetooth earbuds |
+
+The callback-to-notification path does not imply that every audio
+output or pipeline state permits a toast. The configured timer delay
+is not a guaranteed interval between displayed notifications.
 
 Neither the earlier TV/soundSettings symbols nor the later DolbyManager
 popup symbols were found in the examined C9 `audiod` binary. Instead,
