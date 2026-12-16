@@ -388,32 +388,6 @@ by its call targets and service endpoints. Actual Luna bus delivery,
 the runtime pipeline selection and notification behavior have not been
 tested. No TrueHD/MAT passthrough support is inferred from these findings.
 
-| Binary | Operation | Instruction address |
-|---|---|---|
-| liblxa | Query KADP decoder info / Atmos availability | `0x5d72`, `0x5d9a` |
-| LX decoder | Query Atmos / set immersive none or ATMOS / post message | `0x6c8c`, `0x6db2`, `0x6ed8`, `0x6e76` |
-| libpf | Application handler calls audio-info handler | `0x66dc2` |
-| libpf | Read audio-info immersive / dispatch event 7 | `0x66362`, `0x6623a`, `0x66252` |
-| starfish-media-pipeline | Register stateChange handlers / pre-create player / load callback | `0x53428`, `0x53442`, `0x54c1e` |
-| starfish-media-pipeline | Save callback / register player event callback / call hook | `0x3b1d8`, `0x3b1e0`, `0x4481a` |
-| libpf | Register pipeline callback / store callback and context / invoke event 7 | `0x3d656`, `0x56708`, `0x5670c`, `0x66252` |
-| starfish-media-pipeline | Handle audio info / forward event / invoke saved callback | `0x43fa4`, `0x43cc8`, `0x3ada8` |
-| starfish-media-pipeline | Event 7 branch / send audioInfo / add mediaId / send notification | `0x55f98`, `0x56690`, `0x54510`, `0x53bde` |
-| starfish-media-pipeline | Add stateChange subscriber | `0x54caa` |
-| libplayerAPIs | Corresponding event 7 branch / send audioInfo to UMS | `0x4b882`, `0x4bf14` |
-| libpipeline | Build pipeline service name / subscribe to stateChange | `0x1b1f6`, `0x2b962`, `0x2b982` |
-| libumedia_api | Subscribe to media service | `0x9078`, `0x9090` |
-| umediaserver | Register subscribe / read mediaId / add subscriber / enable forwarding | `0x318f4`, `0x3b7ec`, `0x3b81c`, `0x3b83e` |
-| libpipeline_mgr | Find pipeline / call stateChange | `0x160a2`, `0x160aa` |
-| libpipeline | Set forwarding flag / read message / update state / forward by mediaId | `0x165c0`, `0x2f0ee`, `0x2f110`, `0x2f138` |
-| libums_connector_impl | Register subscription callback / LSCall / invoke callback | `0xd38e`, `0xd3be`, `0x4206` |
-| libums_connector_impl | LSSubscriptionAdd / LSSubscriptionReply | `0xab3e`, `0x995a` |
-| libumedia_api | Read immersive string / default to none / virtual callback | `0x10854`, `0x10896`, `0x10954` |
-| Browser MediaPlugin | Initialize uMediaClient base / install derived vtable | `0x5520a`, `0x55230` |
-| Browser MediaPlugin | Compare with none / call ACB | `0x3f9b2`, `0x3f926` |
-| libAcb | Append /setAudioInfo / wrap audioInfo / callAsync / LSCallOneReply | `0xfdb6`, `0xfe12`, `0xfe84`, `0xb11c` |
-| AcbService | Read audioInfo / bind handler / prepare renderer request | `0x9ff9e`, `0xa0012`, `0x7602a` |
-
 ### Metadata producers and consumers
 
 The following comparison covers all 15 examined firmware releases.
