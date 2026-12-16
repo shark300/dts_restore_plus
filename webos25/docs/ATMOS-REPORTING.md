@@ -85,8 +85,10 @@ Starfish audio-info handling was examined across all 12 distinct Starfish
 builds. The subsequent connector
 comparison resolved the queued dispatch, conditional audio-service send
 and UMS send entry point across all nine distinct connector builds.
-Transport internals and the runtime invocation sequence remain outside
-the static trace.
+For webOS 5–26, transport internals remain outside that comparison.
+The separate C9 static trace resolves both UMS subscription stages
+and their Luna API calls. Runtime invocation and delivery have not
+been established by these static analyses.
 
 The following sections describe the caps contract, its firmware coverage,
 and the native notification machinery.
@@ -219,20 +221,83 @@ The C9 player factory's `Pipeline::handleBusApplication()` recognizes
 `media-info`, resolves the audio track index from `stream-id` and
 calls `Pipeline::handleAudioInfo()` when `dual-mono` or `immersive`
 is present. The latter copies a nonempty immersive string into the
-audio-info JSON and dispatches callback event 7. In
-`libplayerAPIs.so.1.0.0`, `StarfishMediaPipe::callbackFunction()`
-handles event 7, parses the JSON and calls
-`sendEventToUMS("audioInfo", ...)`.
+audio-info JSON and dispatches callback event 7.
 
-The separate `StarfishMediaAPIs::handleAudioInfoEvent()` handler
-processes `track` and `dualMono` without converting `immersive`.
+In the C9 `/usr/sbin/starfish-media-pipeline` executable, both
+`CreateConnection()` (via `preCreatePlayer()`) and the player-creation
+path in `LoadCommon()` pass `StarfishMediaPipe::callbackFunction()`
+to `smp::MediaApiPrivate::createPlayer()`. This saves the callback
+and registers the Starfish API callback thunk with the player.
+The vtable slot resolves to `AbstractPlayer::registerEventCallback()`,
+which calls `Pipeline::registerEventCallback()` and stores the
+callback and context at offsets 1268 and 1272. These are the same
+fields used for the event-7 dispatch in `handleAudioInfo()`.
+
+The registered thunk calls `StarfishMediaAPIs::callbackFunctionHook()`.
+For event 7, the hook calls `handleAudioInfoEvent()` for a present
+payload; that handler processes `track` and `dualMono` without
+converting `immersive`. The event then reaches
+`smp::MediaApiPrivate::sendCallbackEvent()`, which invokes the saved
+`StarfishMediaPipe::callbackFunction()`. Its event-7 branch parses
+the JSON and calls `sendEventToUMS("audioInfo", ...)`.
 The later `generateAudioDecodeInfo()` and `avcConnectedCallback()`
-symbols are absent from the examined C9 Starfish binary.
+symbols are absent from the examined C9 Starfish executable.
+The corresponding event-7 sender also exists in
+`libplayerAPIs.so.1.0.0`.
 
-The C9 UMS client (`libumedia_api.so.1.0.0`) parses the string
-`audioInfo.immersive` in `uMediaClient::stateChange()`, substitutes
-`none` when the string is empty, and invokes the virtual audio-info
-callback with the parsed structure.
+#### C9 UMS subscription and forwarding
+
+The C9 firmware implements two subscription stages:
+
+1. **Per-pipeline subscription.** In `libpipeline.so.1.0.0`,
+   `Pipeline::readyEvent()` subscribes to
+   `com.webos.pipeline.<mediaId>/stateChange` with an empty JSON object
+   and the callback `Pipeline::pipelineProcessStateEvent()`.
+   The Starfish executable registers the `stateChange` method with
+   `PropertyChangeSubscriptionEvent()`, which adds the subscriber
+   using an empty subscription key.
+2. **Client subscription.** In `libumedia_api.so.1.0.0`,
+   `uMediaClient::subscribe()` subscribes to
+   `com.webos.media/subscribe` with a JSON `mediaId`.
+   In `umediaserver`, the `subscribe` handler dispatches to
+   `stateChangeCommand()`, which adds the subscriber using the
+   requested media ID as the key. On the applicable resource
+   connection path it calls `PipelineManager::stateChange(id, true)`;
+   the manager looks up the pipeline and calls `Pipeline::stateChange()`
+   to set its forwarding flag.
+
+When event 7 is emitted, `StarfishMediaPipe::sendEventToUMS()`
+adds `mediaId` inside the `audioInfo` object and serializes the
+event. `sendJsonStringToUMS()` calls
+`UMSConnector::sendChangeNotificationJsonString(payload, "")`.
+The empty key selects the service name in the connector implementation,
+matching the per-pipeline subscription registration.
+
+The media server's `Pipeline::pipelineProcessStateEvent()`
+retrieves the message text, calls `updateState()`, and, when
+forwarding is enabled and the connector exists, sends the original
+JSON text through `sendChangeNotificationJsonString()` using the
+pipeline's media ID as the key. This is the same ID field used to
+construct the per-pipeline service name.
+
+In the examined `libums_connector.so.1.0.0` and
+`libums_connector_impl.so.1.0.0`, the subscription implementation
+registers the callback and calls `LSCall()`;
+`SubscriptionHandlerProxy()` dispatches through
+`EventHandler::handleEvent()` to the registered callback.
+Subscriber registration uses `LSSubscriptionAdd()`, and
+notification sending uses `LSSubscriptionReply()`. These mechanisms
+are used at both subscription stages.
+
+The client subscription callback resolves to
+`uMediaClient::stateChange()`, which parses the string
+`audioInfo.immersive`, substitutes `none` when the string is
+empty, and invokes the virtual audio-info callback at vtable offset
+80. The browser plugin's `MediaClient` derives from `uMediaClient`;
+its vtable relocation for the same slot resolves to
+`MediaClient::onAudioInfo()`.
+
+#### C9 browser and ACB forwarding
 
 The browser media plugin provides an ACB reporting entry point.
 `MediaClient::onAudioInfo()` conditionally dispatches to
@@ -284,9 +349,13 @@ flowchart TD
         AI --> EV["Callback event 7"]
     end
     MSG --> BUS
-    EV -.-> SF["StarfishMediaPipe::callbackFunction<br/>sendEventToUMS(audioInfo)"]
-    SF -.-> UMS["uMediaClient::stateChange<br/>audioInfo.immersive"]
-    UMS -.-> MC
+    EV --> HOOK["StarfishMediaAPIs::callbackFunctionHook"]
+    HOOK --> SF["StarfishMediaPipe::callbackFunction<br/>sendEventToUMS(audioInfo)"]
+    SF --> STATE["Pipeline service /stateChange<br/>LSSubscriptionReply"]
+    STATE --> PS["umediaserver / libpipeline<br/>pipelineProcessStateEvent"]
+    PS --> FORWARD["Media service /subscribe<br/>LSSubscriptionReply keyed by mediaId"]
+    FORWARD --> UMS["uMediaClient::stateChange<br/>audioInfo.immersive"]
+    UMS --> MC
     subgraph BROWSER["Browser MediaPlugin"]
         MC["MediaClient::onAudioInfo"] --> H["PlayerBase::handleAudioInfo"]
         H --> J["context / audio.immersive"]
@@ -311,12 +380,13 @@ flowchart TD
     TVL --> HANDLER
 ```
 
-The event-7 sender and UMS client parser are identified, but the
-actual callback registration and intervening media-server delivery
-have not been traced end to end (dashed arrows). The ACB-to-tvservice
-request path is identified by the call targets and constructed service
-endpoints, not by runtime delivery. No TrueHD/MAT passthrough support
-or runtime notification behavior is inferred from these findings.
+The callback registration, two UMS subscription stages, conditional
+media-server forwarding and browser virtual callback are established
+by the static call targets, vtable relocations and service/key
+construction. The ACB-to-tvservice request path is likewise identified
+by its call targets and service endpoints. Actual Luna bus delivery,
+the runtime pipeline selection and notification behavior have not been
+tested. No TrueHD/MAT passthrough support is inferred from these findings.
 
 | Binary | Operation | Instruction address |
 |---|---|---|
@@ -324,8 +394,22 @@ or runtime notification behavior is inferred from these findings.
 | LX decoder | Query Atmos / set immersive none or ATMOS / post message | `0x6c8c`, `0x6db2`, `0x6ed8`, `0x6e76` |
 | libpf | Application handler calls audio-info handler | `0x66dc2` |
 | libpf | Read audio-info immersive / dispatch event 7 | `0x66362`, `0x6623a`, `0x66252` |
-| libplayerAPIs | Event 7 branch / send audioInfo to UMS | `0x4b882`, `0x4bf14` |
+| starfish-media-pipeline | Register stateChange handlers / pre-create player / load callback | `0x53428`, `0x53442`, `0x54c1e` |
+| starfish-media-pipeline | Save callback / register player event callback / call hook | `0x3b1d8`, `0x3b1e0`, `0x4481a` |
+| libpf | Register pipeline callback / store callback and context / invoke event 7 | `0x3d656`, `0x56708`, `0x5670c`, `0x66252` |
+| starfish-media-pipeline | Handle audio info / forward event / invoke saved callback | `0x43fa4`, `0x43cc8`, `0x3ada8` |
+| starfish-media-pipeline | Event 7 branch / send audioInfo / add mediaId / send notification | `0x55f98`, `0x56690`, `0x54510`, `0x53bde` |
+| starfish-media-pipeline | Add stateChange subscriber | `0x54caa` |
+| libplayerAPIs | Corresponding event 7 branch / send audioInfo to UMS | `0x4b882`, `0x4bf14` |
+| libpipeline | Build pipeline service name / subscribe to stateChange | `0x1b1f6`, `0x2b962`, `0x2b982` |
+| libumedia_api | Subscribe to media service | `0x9078`, `0x9090` |
+| umediaserver | Register subscribe / read mediaId / add subscriber / enable forwarding | `0x318f4`, `0x3b7ec`, `0x3b81c`, `0x3b83e` |
+| libpipeline_mgr | Find pipeline / call stateChange | `0x160a2`, `0x160aa` |
+| libpipeline | Set forwarding flag / read message / update state / forward by mediaId | `0x165c0`, `0x2f0ee`, `0x2f110`, `0x2f138` |
+| libums_connector_impl | Register subscription callback / LSCall / invoke callback | `0xd38e`, `0xd3be`, `0x4206` |
+| libums_connector_impl | LSSubscriptionAdd / LSSubscriptionReply | `0xab3e`, `0x995a` |
 | libumedia_api | Read immersive string / default to none / virtual callback | `0x10854`, `0x10896`, `0x10954` |
+| Browser MediaPlugin | Initialize uMediaClient base / install derived vtable | `0x5520a`, `0x55230` |
 | Browser MediaPlugin | Compare with none / call ACB | `0x3f9b2`, `0x3f926` |
 | libAcb | Append /setAudioInfo / wrap audioInfo / callAsync / LSCallOneReply | `0xfdb6`, `0xfe12`, `0xfe84`, `0xb11c` |
 | AcbService | Read audioInfo / bind handler / prepare renderer request | `0x9ff9e`, `0xa0012`, `0x7602a` |
@@ -340,7 +424,7 @@ rather than an end-to-end playback trace for each release.
 
 | webOS | GStreamer Atmos metadata producer / sink behavior | Player-factory and Starfish findings | Notification implementation |
 |---|---|---|---|
-| 4.5 (C9) | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling, event 7 to UMS, UMS client / ACB reporting | `tvservice` |
+| 4.5 (C9) | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling, event 7, two UMS subscription stages, UMS client / ACB reporting | `tvservice` |
 | 5 (CX) | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling and immersive conversion | `TV` / `soundSettings` |
 | 6 (C1) | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling and immersive conversion | `TV` / `soundSettings` |
 | 22–23 | LG decoder: `media-info` with `immersive`; sink forwards the `atmos` boolean in an internal audio event | Media-info handling and immersive conversion | `DolbyManager` |
@@ -1101,6 +1185,11 @@ C4/C5 (43.21.96) and C6 (43.21.98) investigation.
 |---|---|---|
 | `libplayerAPIs.so.1.0.0` | `42d4ba02a22653c63fe18fda5a1f7f7cb64c985b333e1295ab3ad5c6936d70a9` | `2f7c492fdc49c496410990afe691d571d5a9fa2d` |
 | `libumedia_api.so.1.0.0` | `84d060e3baa2f6f41e99bea82769b63e2735890fff0089a226a2b95f9eae67b0` | `fd7c7d2a1d28dd47bab118e16f2009be0d142716` |
+| `/usr/sbin/umediaserver` | `dad544dffe93105f79822a2650c3454ff8d5ee412ea889c6fba6b2429c09a8b7` | `70595270ad89cb6c93bd48a066e8e22c6298eb01` |
+| `libpipeline.so.1.0.0` | `2269d8ba4412bf85b57895e19453b039726af3556b4a1737e4f20d18c6bb77b8` | `2b381cfb9f01bf43955b1661a0424098d1b42c6c` |
+| `libpipeline_mgr.so.1.0.0` | `e9f89a4adfd2980af26a72492d2182e3dc4ff2cabf39ec8285bfa225cc92a079` | `08803447d37f2dddab3e99a07bbe47fd8789e12c` |
+| `libums_connector.so.1.0.0` | `9bb31d67f568495f36b778743024f1f1b780d8302dda24170edca09848fb33f7` | `d0433fa70fb292fa8a242130cd85dc1ff6294c30` |
+| `libums_connector_impl.so.1.0.0` | `0cb7a5785686fe0aceddf95b4985c73fdfcf06e2aff3eebd9aa27b48443e229c` | `f709b7bbed217c12957498ab0cd717f07130bce4` |
 | `liblxa.so.2.0.0` | `ebb438aab11f3847f05df7c0e8a2f06af4130d47398106aab8dc21571e604bee` | `eb69b14670b6808ef169c54c4b9a93c35b64fbc6` |
 | `libMediaPlugin.so` | `f3b189b7d725330569f9f692649bc899e42eafe0f020099ded730cef85897264` | `61fc0c6b9482010c4d25a555837e90450a0e232f` |
 | `libHbbtv2Plugin.so` | `3869046beda2d6568d606b08be783db4f0c933a8f79b86d19ebb2f61a8b0dee7` | `a74d6eb9dcbc45b2c13932a22b583038e8220c58` |
