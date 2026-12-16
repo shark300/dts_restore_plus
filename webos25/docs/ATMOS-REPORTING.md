@@ -206,115 +206,62 @@ flowchart TD
 
 ### C9 GStreamer and ACB reporting
 
-On C9 (05.50.00, webOS 4.5), the LX decoder in
-`/usr/lib/gstreamer-1.0/libgstlxaudiodec.so` implements
-`_gst_lx_adec_send_media_info()`. It calls `lxadec_get_atmos()`,
-normalizes the returned status to 0/1, compares it with its previous
-`isAtmos` state (offset 656, confirmed by DWARF), and reports changes
-as `immersive=ATMOS` or `immersive=none` in a `media-info` application
-message with `stream-id`. Other audio fields can also trigger a message.
-
-In `liblxa.so.2.0.0`, `lxadec_get_atmos()` queries
-`KADP_AUDIO_GetDecoderInfo()`. It selects the reported Atmos byte
-only for the internal values 2 or 3 at decoder-context offset 512
-and when `KADP_AUDIO_IsAtmosDecodingAvailable()` returns zero;
-otherwise it reports zero on the successful decoder-info path.
-The meaning of those internal values and the KADP implementation
-are not established by this trace. This is not evidence that the
-decoder can detect Atmos in TrueHD or MAT passthrough.
-
-A separate caps forwarding mechanism is present in the C9
-`libgstaudioparsers.so`: the AC-3 parser sets a flag when the input
-caps' `immersive` string is non-null and adds
-`immersive=(string)ATMOS` when constructing output caps with that
-flag set. The examined condition does not compare the input string
-with `ATMOS`; it is metadata forwarding, not bitstream detection.
-`Pipeline::handleGstMediaInfoAudio()` in libpf reads the immersive
-string into track metadata. No independent caps-to-ACB notification
-path has been established for this parser mechanism.
+On C9 (05.50.00, webOS 4.5), disassembly of
+`/usr/lib/gstreamer-1.0/libgstlxaudiodec.so` identifies
+`_gst_lx_adec_send_media_info()`. It calls
+`lxadec_get_atmos()` and constructs a `media-info` application message
+with `stream-id` and `immersive` metadata.
 
 The examined C9 `libgstlxaudiosink.so` contains none of the standalone
 strings `atmos`, `immersive`, `bAtmos` or `media-info`.
 
-The C9 player factory's `Pipeline::handleBusApplication()` recognizes
-`media-info`, resolves the audio track index from `stream-id` and
-calls `Pipeline::handleAudioInfo()` when `dual-mono` or `immersive`
-is present. The latter copies a nonempty immersive string into the
-audio-info JSON and dispatches callback event 7. In
-`libplayerAPIs.so.1.0.0`, `StarfishMediaPipe::callbackFunction()`
-handles event 7, parses the JSON and calls
-`sendEventToUMS("audioInfo", ...)`.
+The C9 player factory contains `Pipeline::handleBusApplication()`
+and `Pipeline::handleAudioInfo()`. The latter dispatches the audio-info
+callback (event 7). On C9, `StarfishMediaAPIs::handleAudioInfoEvent()`
+processes the `track` and `dualMono` JSON fields, without converting
+`immersive` in that handler. The later `generateAudioDecodeInfo()` and
+`avcConnectedCallback()` symbols are absent from the examined C9
+Starfish binary.
 
-The separate `StarfishMediaAPIs::handleAudioInfoEvent()` handler
-processes `track` and `dualMono` without converting `immersive`.
-The later `generateAudioDecodeInfo()` and `avcConnectedCallback()`
-symbols are absent from the examined C9 Starfish binary.
-
-The C9 UMS client (`libumedia_api.so.1.0.0`) parses the string
-`audioInfo.immersive` in `uMediaClient::stateChange()`, substitutes
-`none` when the string is empty, and invokes the virtual audio-info
-callback with the parsed structure. In the browser media plugin,
-`PlayerBase::handleAudioInfo()` returns early for `none`; otherwise
-it passes the value to `PlayerBase::setAcbAudioInfo()` as JSON:
+The browser media plugin provides an ACB reporting entry point.
+`PlayerBase::handleAudioInfo()` compares the immersive value with
+`none` and returns early for that value. For other values it
+constructs JSON with a context identifier and an audio object:
 
 ```json
 {
   "context": "<context identifier>",
   "audio": {
-    "immersive": "ATMOS"
+    "immersive": "<immersive value>"
   }
 }
 ```
 
-`PlayerBase::setAcbAudioInfo()` calls `Acb::setMediaAudioData()`.
-The HbbTV plugin also calls that ACB entry point. In libAcb,
-`ACB::AcbCore::setMediaAudioData()` wraps the parsed input as
-`audioInfo`, adds `appId` and `pipelineId`, and constructs
-`luna://com.webos.service.acb/setAudioInfo` (the service prefix is
-resolved through `ACB_SERVICE_URI_`). It passes the request to
-`ACB::LSClient::callAsync()`, which calls `LSCallOneReply()`.
+The HbbTV plugin also calls `Acb::setMediaAudioData()`.
+The ACB library contains `Acb::setMediaAudioData()` and
+`ACB::AcbCore::setMediaAudioData()`.
+The service URI fragments `luna://com.webos.service.acb` and
+`/setAudioInfo` occur in libAcb; `luna://com.webos.service.tv.sound`
+and `/setMediaAudioData` occur in AcbService.
 
-In AcbService, `setAudioInfo()` reads the corresponding JSON fields
-and binds a task to `setAudioInfoMsgHandler()`. The separate
-`RendererMgr::setAudioInfo()` obtains the audio-info parameters from
-`AcbClone::getAudioInfoParam()` and prepares an action with the
-`/setMediaAudioData` endpoint. The TV sound service prefix occurs
-in AcbService. Task routing from the handler to the renderer and
-final delivery to tvservice have not been fully traced.
-
-The diagram distinguishes verified local operations from transport
-or callback boundaries that have not been traced end to end.
+The following diagram groups the identified C9 reporting stages by
+component. Arrows denote the recorded local metadata or call paths.
 
 ```mermaid
 flowchart TD
     subgraph GST["GStreamer"]
-        KADP["KADP decoder-info API"] --> LX["lxadec_get_atmos"]
-        LX --> DEC["_gst_lx_adec_send_media_info"]
+        LX["lxadec_get_atmos"] --> DEC["_gst_lx_adec_send_media_info"]
         DEC --> MSG["media-info: stream-id, immersive"]
-        PARS["AC-3 parser: immersive input caps"] --> CAPS["Output caps: immersive=ATMOS"]
     end
     subgraph PF["Player factory"]
-        BUS["Pipeline::handleBusApplication"] --> AI["Pipeline::handleAudioInfo"]
-        AI --> EV["Callback event 7"]
-        TRACK["Pipeline::handleGstMediaInfoAudio<br/>Track metadata"]
+        AI["Pipeline::handleAudioInfo"] --> EV["Callback event 7"]
     end
-    MSG --> BUS
-    CAPS --> TRACK
-    EV -.-> SF["StarfishMediaPipe::callbackFunction<br/>sendEventToUMS(audioInfo)"]
-    SF -.-> UMS["uMediaClient::stateChange<br/>audioInfo.immersive"]
-    UMS -.-> H["PlayerBase::handleAudioInfo"]
     subgraph BROWSER["Browser MediaPlugin"]
-        H --> J["context / audio.immersive"]
+        H["PlayerBase::handleAudioInfo"] --> J["context / audio.immersive"]
         J --> A["PlayerBase::setAcbAudioInfo"]
         A --> ACB["Acb::setMediaAudioData"]
     end
     HBB["HbbTV MediaPlayer::setMediaAudioData"] --> ACB
-    ACB --> CORE["AcbCore::setMediaAudioData"]
-    CORE --> LS["LSClient::callAsync / LSCallOneReply"]
-    LS -.-> SVC["AcbService::setAudioInfo"]
-    SVC --> TASK["Bind setAudioInfoMsgHandler task"]
-    TASK -.-> RENDER["RendererMgr::setAudioInfo<br/>Prepare /setMediaAudioData action"]
-    RENDER -.-> HANDLER
     subgraph TV["tvservice"]
         HANDLER["handler_sound_setMediaAudioData"] --> IFACE["interface_sound_setMediaAudioData"]
         IFACE --> API["API_AUDIO_SetMediaAudioData"]
@@ -324,24 +271,6 @@ flowchart TD
         TIMER --> POP["_av_ux_policy_excutePopup"]
     end
 ```
-
-The static findings extend the component-level C9 comparison.
-They do not establish which path is selected for a particular
-playback configuration, successful interprocess delivery, or whether
-TrueHD/MAT passthrough can produce the same notification.
-
-| Binary | Operation | Instruction address |
-|---|---|---|
-| liblxa | Query KADP decoder info / Atmos availability | `0x5d72`, `0x5d9a` |
-| LX decoder | Query Atmos / set immersive none or ATMOS / post message | `0x6c8c`, `0x6db2`, `0x6ed8`, `0x6e76` |
-| Audio parsers | Read input immersive / set output caps | `0x6998`, `0x836a` |
-| libpf | Read track immersive / application handler calls audio-info handler | `0x5fbf0`, `0x66dc2` |
-| libpf | Read audio-info immersive / dispatch event 7 | `0x66362`, `0x6623a`, `0x66252` |
-| libplayerAPIs | Event 7 branch / send audioInfo to UMS | `0x4b882`, `0x4bf14` |
-| libumedia_api | Read immersive string / default to none / virtual callback | `0x10854`, `0x10896`, `0x10954` |
-| Browser MediaPlugin | Compare with none / call ACB | `0x3f9b2`, `0x3f926` |
-| libAcb | Append /setAudioInfo / wrap audioInfo / callAsync / LSCallOneReply | `0xfdb6`, `0xfe12`, `0xfe84`, `0xb11c` |
-| AcbService | Read audioInfo / bind handler / prepare renderer request | `0x9ff9e`, `0xa0012`, `0x7602a` |
 
 ### Metadata producers and consumers
 
@@ -353,7 +282,7 @@ rather than an end-to-end playback trace for each release.
 
 | webOS | GStreamer Atmos metadata producer / sink behavior | Player-factory and Starfish findings | Notification implementation |
 |---|---|---|---|
-| 4.5 (C9) | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling, event 7 to UMS, UMS client / ACB reporting | `tvservice` |
+| 4.5 (C9) | LX decoder: `lxadec_get_atmos()` and `media-info` | Audio-info callback dispatch (event 7); Starfish audio-info handler | `tvservice` |
 | 5 (CX) | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling and immersive conversion | `TV` / `soundSettings` |
 | 6 (C1) | LX decoder: `lxadec_get_atmos()` and `media-info` | Media-info handling and immersive conversion | `TV` / `soundSettings` |
 | 22–23 | LG decoder: `media-info` with `immersive`; sink forwards the `atmos` boolean in an internal audio event | Media-info handling and immersive conversion | `DolbyManager` |
@@ -1071,9 +1000,6 @@ None of these builds match the HD passthrough allowlist.
 
 | Stock artifact | SHA-256 | ELF build ID |
 |---|---|---|
-| `libgstaudioparsers.so` | `c5e3223887c97b78035a5d83a22666df72bef6eea01f19ac88a3c59f3af3ae72` | `fb66e654199bbe7b2a459207bd9836ee9cdec94b` |
-| `libplayerAPIs.so.1.0.0` | `42d4ba02a22653c63fe18fda5a1f7f7cb64c985b333e1295ab3ad5c6936d70a9` | `2f7c492fdc49c496410990afe691d571d5a9fa2d` |
-| `libumedia_api.so.1.0.0` | `84d060e3baa2f6f41e99bea82769b63e2735890fff0089a226a2b95f9eae67b0` | `fd7c7d2a1d28dd47bab118e16f2009be0d142716` |
 | `liblxa.so.2.0.0` | `ebb438aab11f3847f05df7c0e8a2f06af4130d47398106aab8dc21571e604bee` | `eb69b14670b6808ef169c54c4b9a93c35b64fbc6` |
 | `libpf-1.0.so.1.0.0` | `628f52f3d0f5c7211779b8ea6042aecc3f4a98c4ead9a0575ff9a843b744f1bb` | `72bbdfdb9d808d9b35cf2374194a0ba7af84807a` |
 | `libMediaPlugin.so` | `f3b189b7d725330569f9f692649bc899e42eafe0f020099ded730cef85897264` | `61fc0c6b9482010c4d25a555837e90450a0e232f` |
