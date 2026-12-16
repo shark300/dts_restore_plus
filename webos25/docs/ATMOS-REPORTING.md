@@ -212,16 +212,6 @@ The meaning of those internal values and the KADP implementation
 are not established by this trace. This is not evidence that the
 decoder can detect Atmos in TrueHD or MAT passthrough.
 
-A separate caps forwarding mechanism is present in the C9
-`libgstaudioparsers.so`: the AC-3 parser sets a flag when the input
-caps' `immersive` string is non-null and adds
-`immersive=(string)ATMOS` when constructing output caps with that
-flag set. The examined condition does not compare the input string
-with `ATMOS`; it is metadata forwarding, not bitstream detection.
-`Pipeline::handleGstMediaInfoAudio()` in libpf reads the immersive
-string into track metadata. No independent caps-to-ACB notification
-path has been established for this parser mechanism.
-
 The examined C9 `libgstlxaudiosink.so` contains none of the standalone
 strings `atmos`, `immersive`, `bAtmos` or `media-info`.
 
@@ -288,15 +278,12 @@ flowchart TD
         KADP["KADP decoder-info API"] --> LX["lxadec_get_atmos"]
         LX --> DEC["_gst_lx_adec_send_media_info"]
         DEC --> MSG["media-info: stream-id, immersive"]
-        PARS["AC-3 parser: immersive input caps"] --> CAPS["Output caps: immersive=ATMOS"]
     end
     subgraph PF["Player factory"]
         BUS["Pipeline::handleBusApplication"] --> AI["Pipeline::handleAudioInfo"]
         AI --> EV["Callback event 7"]
-        TRACK["Pipeline::handleGstMediaInfoAudio: track metadata"]
     end
     MSG --> BUS
-    CAPS --> TRACK
     EV -.-> SF["StarfishMediaPipe::callbackFunction<br/>sendEventToUMS(audioInfo)"]
     SF -.-> UMS["uMediaClient::stateChange<br/>audioInfo.immersive"]
     UMS -.-> MC
@@ -328,17 +315,14 @@ The event-7 sender and UMS client parser are identified, but the
 actual callback registration and intervening media-server delivery
 have not been traced end to end (dashed arrows). The ACB-to-tvservice
 request path is identified by the call targets and constructed service
-endpoints, not by runtime delivery. The parser caps and decoder
-message paths are distinct; the track metadata path alone does not
-establish a notification. No TrueHD/MAT passthrough support or
-runtime notification behavior is inferred from these findings.
+endpoints, not by runtime delivery. No TrueHD/MAT passthrough support
+or runtime notification behavior is inferred from these findings.
 
 | Binary | Operation | Instruction address |
 |---|---|---|
 | liblxa | Query KADP decoder info / Atmos availability | `0x5d72`, `0x5d9a` |
 | LX decoder | Query Atmos / set immersive none or ATMOS / post message | `0x6c8c`, `0x6db2`, `0x6ed8`, `0x6e76` |
-| Audio parsers | Read input immersive / set output caps | `0x6998`, `0x836a` |
-| libpf | Read track immersive / application handler calls audio-info handler | `0x5fbf0`, `0x66dc2` |
+| libpf | Application handler calls audio-info handler | `0x66dc2` |
 | libpf | Read audio-info immersive / dispatch event 7 | `0x66362`, `0x6623a`, `0x66252` |
 | libplayerAPIs | Event 7 branch / send audioInfo to UMS | `0x4b882`, `0x4bf14` |
 | libumedia_api | Read immersive string / default to none / virtual callback | `0x10854`, `0x10896`, `0x10954` |
@@ -1115,7 +1099,6 @@ C4/C5 (43.21.96) and C6 (43.21.98) investigation.
 
 | Stock artifact | SHA-256 | ELF build ID |
 |---|---|---|
-| `libgstaudioparsers.so` | `c5e3223887c97b78035a5d83a22666df72bef6eea01f19ac88a3c59f3af3ae72` | `fb66e654199bbe7b2a459207bd9836ee9cdec94b` |
 | `libplayerAPIs.so.1.0.0` | `42d4ba02a22653c63fe18fda5a1f7f7cb64c985b333e1295ab3ad5c6936d70a9` | `2f7c492fdc49c496410990afe691d571d5a9fa2d` |
 | `libumedia_api.so.1.0.0` | `84d060e3baa2f6f41e99bea82769b63e2735890fff0089a226a2b95f9eae67b0` | `fd7c7d2a1d28dd47bab118e16f2009be0d142716` |
 | `liblxa.so.2.0.0` | `ebb438aab11f3847f05df7c0e8a2f06af4130d47398106aab8dc21571e604bee` | `eb69b14670b6808ef169c54c4b9a93c35b64fbc6` |
