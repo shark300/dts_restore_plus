@@ -3,11 +3,12 @@ DTS decoder plugin (dtsdec) for LG C5 / webOS 25 -- BUILD REPORT
 
 out/ holds libgstdtsdec.so and, since the LG-managed eARC route (PR #23),
 lgroute-control. The decoder is ffmpeg's dca linked in statically; libdca.so.0
-is no longer built or shipped. The decoder values below describe the local
-FFmpeg n6.1.7 rebuild, with its silent on-device A/B test recorded below.
-The previous n4.4.4 build's verification history is retained.
+is no longer built or shipped. The decoder values below describe the
+committed FFmpeg n6.1.7 binary after rebasing onto 2.99.5. The earlier
+n6.1.7 A/B test used a different binary; its results and the upstream
+n4.4.4 verification history are retained below.
 
-Built by build.sh (reproducibility of the new binary not yet verified):
+Build recipe in build.sh (reproducibility of the current binary not yet verified):
   host        : debian:12-slim, apt pinned to the Debian
                 snapshot 20250601T000000Z (Pin-Priority 1001 + dist-upgrade
                 --allow-downgrades, so the arm64 base libs match their armel
@@ -52,11 +53,11 @@ libgstdtsdec.so
   NEEDED      : libgstaudio-1.0.so.0 libgstbase-1.0.so.0 libgstreamer-1.0.so.0
                 libgobject-2.0.so.0 libglib-2.0.so.0 libm.so.6 libc.so.6
   RPATH       : none (RUNPATH none)
-  exported    : 0 ffmpeg symbols (av_/ff_/avpriv_/avcodec_/swr_)
-  size        : 4444492 bytes
-  md5         : aa986d0822b2c2cc91a955b2e970fa3c
-  sha1        : 8b24363cf30ece7d2a3677d5b6cb9253b56e1068
-  sha256      : 4a5a543834caf82288351bcfa3f9d0311573885bb41c782080626a45aa7980bb
+  exported    : 0 ffmpeg symbols (av_/ff_/avpriv_/avcodec_/avformat_/swr_)
+  size        : 4444564 bytes
+  md5         : 7bd26ffd96ab5711313ac2c1e1288072
+  sha1        : a3d47a1422a9987b0be8c5be5545e0b93ec83836
+  sha256      : cadf8b79bcbdec939c1a69f656e80c2096780b4706d84afd5bd6e70a2e16d300
 
 lgroute-control
 ---------------
@@ -72,8 +73,8 @@ lgroute-control
   md5         : 4317a8b102cbb15615c5e373215289e9
   sha256      : e06579deb5f38eb9ebbd1f7a1d61995c0550ffd592c8fc30681a483e2ec1d3be
 
-switch-out/libgstadecswitch.so (built by build-switch.sh)
-  sha256      : 1e0f3bb10ccba94247e7bfd8bd2883758844196ed63ebf45b92910758bffbff9
+switch-out/libgstadecswitch.so (unchanged from 2.99.5; built by build-switch.sh)
+  sha256      : 6ed34317f5cc682f7002952dde4fa7f73266d4ad409c08c4e974d695e3893c78
 
 Replaces libgstdtsdec.so md5 41742e9ec2ce0754724b4d260c9fc09e (NEEDED
 libdca.so.0, RUNPATH /var/lib/webosbrew/dts25/libs) + libdca.so.0 md5
@@ -81,9 +82,9 @@ d43ca613d6d2ca9ae5c336cb39bffd9f.
 
 Previous on-device verification (real LG C5, webOS 10.3.1)
 ----------------------------------------------------------
-The following results predate the FFmpeg n6.1.7 upgrade. The n4.4.4 binary
-being replaced is 3472992 bytes, SHA-256
-7ad839fdc1e8c2cf6e3ead012b607d9400bc5b28ed0e4912eeb1587e250b9b90.
+The following C5 verification history predates the FFmpeg n6.1.7 upgrade.
+The n4.4.4 binary used for the December 13 A/B comparison was 3472992 bytes,
+SHA-256 7ad839fdc1e8c2cf6e3ead012b607d9400bc5b28ed0e4912eeb1587e250b9b90.
 
 Measured on the webos25-2.43 decoder build. That build was compared with
 the one it replaces on the C5 (33.31.68): the decoded DTS-in-mp4.mp4,
@@ -254,7 +255,30 @@ decode through adecswitch to the same md5 as the 2.91.7 build, also with a faked
 eARC receiver. The C5 cannot reach the TrueHD passthrough branch without a real
 receiver; the host test covers it.
 
-<<<<<<< HEAD
+FFmpeg n6.1.7 A/B test (2026-12-13, LG C4)
+------------------------------------------
+The earlier 2026-12-13 FFmpeg n6.1.7 test build retained ARM EABI5 soft-float,
+GLIBC_2.35 and zero exported FFmpeg symbols, with no shared FFmpeg dependencies.
+This was the binary used for the A/B test, not the current committed binary:
+  size        : 4444492 bytes
+  md5         : aa986d0822b2c2cc91a955b2e970fa3c
+  sha1        : 8b24363cf30ece7d2a3677d5b6cb9253b56e1068
+  sha256      : 4a5a543834caf82288351bcfa3f9d0311573885bb41c782080626a45aa7980bb
+lgroute-control rebuilt byte-identically. On the LG C4, silent-decoder.sh
+reported matching DTS caps and route decisions for both builds (core-only,
+HD not armed, TrueHD-only DTS decode and speakers). The three decoded PCM
+MD5 prefixes were identical for old and new:
+  DTS-HD-MA-5.1.ts    91f0b2f09319
+  DTS-HD-MA-5.1.m2ts  91f0b2f09319
+  DTS-in-mp4.mp4      68dd30cf875f
+The script does not check the decoder exit status in its hash pipeline.
+The TrueHD case terminated without output caps for both builds after route
+refusal (no verified LG sink); this does not verify TrueHD playback. DTS-HD
+MA 7.1, full-stream comparison against desktop FFmpeg, audible playback and
+real eARC passthrough have not yet been verified for this rebuild.
+
+Upstream FFmpeg n4.4.4 builds (2.99.4 and 2.99.5)
+------------------------------------------------
 The 2026-12-15 libgstdtsdec.so fixes the C4 first-play case, verified by a tester
 on an OLED C4 (43.21.96) with an eARC receiver: after a TV restart the first DTS-HD
 play logged the request and LG's output went from PCM to Pass-Through 2 ms later.
@@ -321,19 +345,13 @@ not install adecswitch); DTS-HD on a C1 needs a smoke test. NOT verified on a re
                   libgobject-2.0.so.0 libglib-2.0.so.0 libm.so.6 libdl.so.2
                   libpthread.so.0 libc.so.6
     e_flags     : 0x05000200   [EABI5 soft-float], 0 exported ffmpeg symbols
-=======
-The 2026-12-13 FFmpeg n6.1.7 rebuild retains ARM EABI5 soft-float, GLIBC_2.35
-and zero exported FFmpeg symbols, with no shared FFmpeg dependencies.
-lgroute-control rebuilt byte-identically. On the LG C4, silent-decoder.sh
-reported matching DTS caps and route decisions for both builds (core-only,
-HD not armed, TrueHD-only DTS decode and speakers). The three decoded PCM
-MD5 prefixes were identical for old and new:
-  DTS-HD-MA-5.1.ts    91f0b2f09319
-  DTS-HD-MA-5.1.m2ts  91f0b2f09319
-  DTS-in-mp4.mp4      68dd30cf875f
-The script does not check the decoder exit status in its hash pipeline.
-The TrueHD case terminated without output caps for both builds after route
-refusal (no verified LG sink); this does not verify TrueHD playback. DTS-HD
-MA 7.1, full-stream comparison against desktop FFmpeg, audible playback and
-real eARC passthrough have not yet been verified for this rebuild.
->>>>>>> 20937b9 (Record FFmpeg 6.1.7 build and silent decoder A/B results)
+
+Current FFmpeg n6.1.7 build
+--------------------------
+The FFmpeg n6.1.7 binary now committed on this branch differs from the December 13
+A/B test binary. The n4.4.4 baseline at 2.99.5 is 3473068 bytes, SHA-256
+b96467faf3e6e5b54f9a12a5345048474eb8113a1d6b2d12ac75f4e369272d2f.
+The current binary's size, hashes, ELF ABI, GLIBC ceiling, shared-library
+dependencies and exported symbols were checked against the committed file.
+The earlier on-device results apply only to the binaries tested at the time;
+reproducibility and on-device tests of the rebased n6.1.7 binary remain pending.
