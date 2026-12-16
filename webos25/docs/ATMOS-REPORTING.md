@@ -65,8 +65,9 @@ These observations prompted an investigation of LG's native reporting path.
 
 The C4/C5/C6 investigation identified a separate Atmos reporting path in
 the audio sink and native element decoder, superseding the August
-conclusion. The subsequent firmware comparison established that all five
-HD passthrough allowlisted sink builds report `immersive=ATMOS` when
+conclusion. The subsequent firmware comparison established that all ten
+examined webOS 24–26 firmware releases report `immersive=ATMOS` in the
+GStreamer sink caps-event path when
 the `atmos` caps field contains a readable boolean, irrespective of its
 value. This establishes the sink-side reporting contract, not end-to-end
 notification behavior for every playback configuration.
@@ -74,7 +75,7 @@ notification behavior for every playback configuration.
 The wider investigation also identified a separate native element
 decoder-to-sink metadata path, including on CX and C1. Unlike the
 GStreamer caps path, that path tests the value of the JSON `bAtmos`
-boolean. The traced metadata stages are documented separately below; the older firmware findings do not extend the HD passthrough allowlist.
+boolean. The traced metadata stages are documented separately below.
 
 The GStreamer reporting investigation identified the same application
 message format in all examined decoder and later sink builds. The bus
@@ -125,12 +126,12 @@ finding applies to the examined caps-event path.
 
 ## Firmware compatibility
 
-| webOS | Atmos caps handling in the examined GStreamer sink path | Native element sink `bAtmos` handling | Dolby popup timer | HD allowlist matches |
-|---|---|---|---|---:|
-| 4.5 | Field name not present | Not present in examined filesystems | 700 / 1300 ms (`tvservice`) | 0 |
-| 5–6 | Field name not present | Boolean value | 1300 ms | 0 |
-| 22–23 | Stores `atmos` and forwards it in an internal audio event; decoder reports `immersive` | Boolean value | 2000 ms | 0 |
-| 24–26 | Successful boolean read sets `immersive=ATMOS` | Boolean value | 2000 ms | 7 |
+| webOS | Atmos caps handling in the examined GStreamer sink path | Native element sink `bAtmos` handling | Dolby popup timer |
+|---|---|---|---|
+| 4.5 | Field name not present | Not present in examined filesystems | 700 / 1300 ms (`tvservice`) |
+| 5–6 | Field name not present | Boolean value | 1300 ms |
+| 22–23 | Stores `atmos` and forwards it in an internal audio event; decoder reports `immersive` | Boolean value | 2000 ms |
+| 24–26 | Successful boolean read sets `immersive=ATMOS` | Boolean value | 2000 ms |
 
 ### Earlier sink implementations
 
@@ -152,20 +153,6 @@ name. CX and C1 nevertheless have the separate native element metadata
 path and Dolby notification machinery described below. The C9 firmware's eight SquashFS partition listings contain neither
 `libelement-audio-decoder` nor `libelement-audio-sink`, and no
 `libav-proxy` or `libav-connector` filenames.
-
-### HD passthrough allowlist
-
-For comparison, the HD passthrough allowlist identifies
-`libgstlgaudiosink.so` builds by SHA-256.
-
-The seven matching firmware releases contain all five distinct allowlisted
-sink binaries, including the G2 (33.22.95) build. The three other releases
-with the same caps contract (C2/C4 on webOS 24 and C6 on webOS 26) are not
-allowlisted. See [Firmware evidence](#firmware-evidence) for binary identities.
-
-All five allowlisted sink builds have the same examined caps-to-immersive
-assignment. A hash match establishes sink identity, not passthrough
-compatibility or runtime notification behavior.
 
 ## GStreamer Atmos reporting
 
@@ -783,10 +770,9 @@ The C9, CX and C1 therefore have identified Dolby notification
 implementations predating the 2000 ms DolbyManager timer. This
 does not establish support for the newer MAT caps reporting path.
 
-The C2/C3 webOS 26 sink builds also match the HD passthrough allowlist
-and implement the same Atmos caps contract as C4. The earlier C2/C3
-webOS 22–23 builds have the notification machinery but lack the same
-sink caps-to-`immersive` assignment. These static findings establish
+The examined webOS 24–26 sink builds implement the same Atmos caps
+contract. The earlier webOS 22–23 builds have the notification machinery
+but lack the same sink caps-to-`immersive` assignment. These static findings establish
 the presence of the relevant code, not whether a toast will be
 displayed in a particular playback configuration.
 
@@ -814,22 +800,20 @@ C4/C5 (43.21.96) and C6 (43.21.98) investigation.
 
 ### `/usr/lib/gstreamer-1.0/libgstlgaudiosink.so`
 
-| Model and firmware | webOS | HD allowlist match | SHA-256 | ELF build ID |
-|---|---|---|---|---|
-| C2 04.40.93 | 22 | no | `92f41f40b7004d19b8e25dddfe51b238b7cc1c74bfb8b874efdd7773a46bfeed` | `0ba975a30437a54707d33bc06672e71af74024e1` |
-| C3 13.40.76 | 23 | no | `9a2e32f05658bfa09942c1f3645210b2c12808e583d7f671f469935ae95d9ba8` | `114a991f7fd049c0f24b2291e1929393f93e4d8b` |
-| C2 23.25.55 | 24 | no | `a9c012247a6e83cf2f605bbd0a84ac508d3f381dcdd089712fb08373ffefcf88` | `6d90675e011b0354ceed96b12b26af93884a0cdd` |
-| C4 23.23.30 | 24 | no | `22250f5d5094cb9b2e0afe5386590edc00261d28454b446e8737f36c27fcde06` | `45e8c39df5b5e76daced2a6420c8662c69718f8f` |
-| G2 33.22.95 | 25 | yes | `792caa7e048a8550ec3c67e0fd4c9d94684d0633e0ff250a2bcbd0e29d538fe9` | `e9f48b12b3b8d4c2aaf5f00a8ce5153aed48eeed` |
-| C4 33.31.69 | 25 | yes | `21ad477c010fc6cb2e6989ff263892981b9d26d28cd83d1736edc3331bf80745` | `102ae7f6ecf660ac0b55bc713554408490d00337` |
-| C5 33.31.69 | 25 | yes | `90dba3ef32704ce4096bf1e6045d2879d0c2192d507bc04d1e8e98437f420a43` | `a7977a3e730e6d0a6c70eb3ddd2b9ae04ee45d7f` |
-| C3/C4 43.21.96 | 26 | yes | `0180ba9fc389b7a9cf9a417adf1f2a576144d24b5b7aeefdf81adae53d83cbf2` | `e45c2ae0e841ff4abac2c57f32c12df233083f54` |
-| C2 43.21.94, C5 43.21.96 | 26 | yes | `8dff6d1b17f0d451e9965247ee1741fbb9f7081e1c4e818db05db9f30d225d35` | `df3e2257162b0dd301825e765703da5224c7ab1f` |
-| C6 43.21.98 | 26 | no | `883093db3a2b9b518ddf37231eaebb7b62723737dc9417510f091a929906bde5` | `e2a0c6708449c6517a4bb6b3c3db571bc3bef001` |
+| Model and firmware | webOS | SHA-256 | ELF build ID |
+|---|---|---|---|
+| C2 04.40.93 | 22 | `92f41f40b7004d19b8e25dddfe51b238b7cc1c74bfb8b874efdd7773a46bfeed` | `0ba975a30437a54707d33bc06672e71af74024e1` |
+| C3 13.40.76 | 23 | `9a2e32f05658bfa09942c1f3645210b2c12808e583d7f671f469935ae95d9ba8` | `114a991f7fd049c0f24b2291e1929393f93e4d8b` |
+| C2 23.25.55 | 24 | `a9c012247a6e83cf2f605bbd0a84ac508d3f381dcdd089712fb08373ffefcf88` | `6d90675e011b0354ceed96b12b26af93884a0cdd` |
+| C4 23.23.30 | 24 | `22250f5d5094cb9b2e0afe5386590edc00261d28454b446e8737f36c27fcde06` | `45e8c39df5b5e76daced2a6420c8662c69718f8f` |
+| G2 33.22.95 | 25 | `792caa7e048a8550ec3c67e0fd4c9d94684d0633e0ff250a2bcbd0e29d538fe9` | `e9f48b12b3b8d4c2aaf5f00a8ce5153aed48eeed` |
+| C4 33.31.69 | 25 | `21ad477c010fc6cb2e6989ff263892981b9d26d28cd83d1736edc3331bf80745` | `102ae7f6ecf660ac0b55bc713554408490d00337` |
+| C5 33.31.69 | 25 | `90dba3ef32704ce4096bf1e6045d2879d0c2192d507bc04d1e8e98437f420a43` | `a7977a3e730e6d0a6c70eb3ddd2b9ae04ee45d7f` |
+| C3/C4 43.21.96 | 26 | `0180ba9fc389b7a9cf9a417adf1f2a576144d24b5b7aeefdf81adae53d83cbf2` | `e45c2ae0e841ff4abac2c57f32c12df233083f54` |
+| C2 43.21.94, C5 43.21.96 | 26 | `8dff6d1b17f0d451e9965247ee1741fbb9f7081e1c4e818db05db9f30d225d35` | `df3e2257162b0dd301825e765703da5224c7ab1f` |
+| C6 43.21.98 | 26 | `883093db3a2b9b518ddf37231eaebb7b62723737dc9417510f091a929906bde5` | `e2a0c6708449c6517a4bb6b3c3db571bc3bef001` |
 
 ### `/usr/lib/gstreamer-1.0/libgstlxaudiosink.so`
-
-None of these builds match the HD passthrough allowlist.
 
 | Model and firmware | webOS | SHA-256 | ELF build ID |
 |---|---|---|---|
@@ -989,7 +973,6 @@ None of these builds match the HD passthrough allowlist.
 | Stock artifact | SHA-256 | ELF build ID |
 |---|---|---|
 | `liblxa.so.2.0.0` | `ebb438aab11f3847f05df7c0e8a2f06af4130d47398106aab8dc21571e604bee` | `eb69b14670b6808ef169c54c4b9a93c35b64fbc6` |
-| `libpf-1.0.so.1.0.0` | `628f52f3d0f5c7211779b8ea6042aecc3f4a98c4ead9a0575ff9a843b744f1bb` | `72bbdfdb9d808d9b35cf2374194a0ba7af84807a` |
 | `libMediaPlugin.so` | `f3b189b7d725330569f9f692649bc899e42eafe0f020099ded730cef85897264` | `61fc0c6b9482010c4d25a555837e90450a0e232f` |
 | `libHbbtv2Plugin.so` | `3869046beda2d6568d606b08be783db4f0c933a8f79b86d19ebb2f61a8b0dee7` | `a74d6eb9dcbc45b2c13932a22b583038e8220c58` |
 | `libAcb.so.1.0.0` | `1e42cf8db6db9c9f7d955c96443d19f70c4f71b86b7595e93e1cdd566839003a` | `576964228923294a3816a54247988fc86b9381ad` |
