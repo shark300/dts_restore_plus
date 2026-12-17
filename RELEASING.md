@@ -100,7 +100,8 @@ webOS 6 card and confirms twice. The committed pair has run on testers' C1s: the
 `dtsdec` played DTS-HD MA 5.1 and 7.1 to a Denon, and the module, with its HBR hooks
 armed by `es_*`, played TrueHD Atmos, DTS-HD MA and DTS:X from another app to an LG S95QR.
 We have no C1, so a rebuild of either is tested in QEMU against extracted C1 firmware,
-then run by a C1 tester before it is committed.
+then run by a C1 tester before it is committed. The same `dtsdec` runs on an OLED CX
+(kernel `4.4.84-219.jcl4tvmr.6`) as an untested test build, without the module.
 
 Editing `install.sh` / `init_dts25.sh` / the app JS/HTML does **not** require a
 rebuild — but still cut a new release so the tarball/`.ipk` carry the change.
@@ -114,7 +115,7 @@ The DTS+TrueHD boot script exists in three places:
 1. `webos25/restore/init_dts25.sh` — canonical, and the **only** one a human edits.
 2. The base64 `INIT_B64` heredoc payload in `webos25/restore/install.sh` — generated.
 3. The `W25_INIT_HEAD`/`W25_COMPAT_SH`/`W25_INIT_MAIN` arrays that
-   `w25InitScriptBody()` renders in `webos25/app/service/service.js` — generated.
+   `w25InitScriptBody()` renders in `webos25/app/service/lib/boot-script.js` — generated.
 
 If they drift, the CLI installer, an already-installed TV and the Homebrew app end up
 running **different** boot scripts. See `CLAUDE.md` rule 3.
@@ -128,7 +129,7 @@ sh webos25/restore/sync-init.sh          # regenerate copies 2 and 3 from it
 sh webos25/restore/check-init-sync.sh    # verify, the same way CI does
 ```
 
-`sync-init.sh` rewrites the `install.sh` blob and the three `service.js` arrays from the
+`sync-init.sh` rewrites the `install.sh` blob and the three `lib/boot-script.js` arrays from the
 canonical file. It refuses to write anything unless it can locate every target precisely
 — it computes both files in memory first, so a failure on either blocks writes to both
 rather than half-writing one — and it is idempotent (a second run reports "already in
@@ -211,7 +212,8 @@ Play a P7 MP4 (Dolby Vision badge), a P8.1 MP4 (still Dolby Vision), and
 If `libgstvideoparsersbad.so` changed, confirm that P7 FEL plays correctly after a cold
 boot and after P5, P8 and P7 MEL titles. Cover single-layer MKV and dual-layer MP4.
 Play a full-frame P7 title after one with RPU letterbox offsets and confirm that it
-resets the active area.
+resets the active area. Play the AVS Forum FEL test clip past 0:26 and confirm that
+there are no colour flashes.
 
 The TrueHD `.ts`/`.m2ts` case is easy to skip and easy to be fooled by: BD TrueHD
 carries an AC-3 compatibility substream on the **same PID**, so if the TrueHD pad is

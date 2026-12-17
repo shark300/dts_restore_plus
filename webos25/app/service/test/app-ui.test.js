@@ -9,6 +9,8 @@ var vm = require("node:vm");
 
 var APPDIR = path.join(__dirname, "..", "..");
 var HTML = fs.readFileSync(path.join(APPDIR, "index.html"), "utf8");
+// The scripts index.html loads, in its order: vendor + view model first, then the controller's files.
+var APP_FILES = (HTML.match(/<script src="js\/[^"]+"/g) || []).map(function (s) { return s.slice(16, -1); });
 
 function fx(name) {
   return JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", name + ".json"), "utf8"));
@@ -110,7 +112,7 @@ async function render(status, homeNav, opts) {
     navEls.push(el);
   });
   vm.createContext(sandbox);
-  ["vendor/qrcode.js", "view.js", "app.js"].forEach(function (f) {
+  APP_FILES.forEach(function (f) {
     vm.runInContext(fs.readFileSync(path.join(APPDIR, "js", f), "utf8"), sandbox);
   });
   await settle();
@@ -132,8 +134,33 @@ async function press(page, id) {
 }
 function serviceCalls(page) { return page.calls.filter(function (c) { return !/^(status|getMakeupGain|checkUpdate) /.test(c); }); }
 
+test("the page loads the view model first and the controller's bootstrap last", function () {
+  assert.deepStrictEqual(APP_FILES.slice(0, 2), ["vendor/qrcode.js", "view.js"]);
+  assert.strictEqual(APP_FILES[APP_FILES.length - 1], "app.js");
+});
+
+// The controller's files share one global scope, so a top-level name must not be one the
+// browser already defines on window: `var screen` would replace window.screen.
+test("no controller global shadows a window property", function () {
+  var WINDOW = ["screen", "status", "name", "length", "top", "parent", "self", "frames", "opener", "closed",
+    "origin", "event", "external", "history", "location", "navigator", "document", "window", "close", "stop",
+    "focus", "blur", "open", "alert", "confirm", "prompt", "print", "find", "scroll", "scrollTo", "scrollBy",
+    "moveTo", "moveBy", "resizeTo", "resizeBy", "postMessage", "getSelection", "performance", "crypto",
+    "localStorage", "sessionStorage", "indexedDB", "menubar", "toolbar", "statusbar", "scrollbars",
+    "personalbar", "locationbar", "devicePixelRatio", "innerWidth", "innerHeight", "outerWidth",
+    "outerHeight", "screenX", "screenY", "screenLeft", "screenTop", "pageXOffset", "pageYOffset",
+    "scrollX", "scrollY", "defaultStatus", "frameElement", "customElements", "visualViewport",
+    "PalmSystem", "PalmServiceBridge", "webOS", "webOSSystem"];
+  var clash = [];
+  APP_FILES.slice(2).forEach(function (f) {
+    var src = fs.readFileSync(path.join(APPDIR, "js", f), "utf8"), re = /^(?:var|function) ([A-Za-z_$][\w$]*)/gm, m;
+    while ((m = re.exec(src))) if (WINDOW.indexOf(m[1]) !== -1) clash.push(f + ": " + m[1]);
+  });
+  assert.deepStrictEqual(clash, []);
+});
+
 test("every id the app looks up is in the page", function () {
-  var src = fs.readFileSync(path.join(APPDIR, "js", "app.js"), "utf8");
+  var src = APP_FILES.slice(2).map(function (f) { return fs.readFileSync(path.join(APPDIR, "js", f), "utf8"); }).join("\n");
   var re = /\$\("([A-Za-z0-9_-]+)"\)/g, m, missing = [];
   while ((m = re.exec(src))) if (HTML.indexOf('id="' + m[1] + '"') === -1) missing.push(m[1]);
   ["off", "dts", "dtshd"].forEach(function (t) {
@@ -327,7 +354,7 @@ test("Up picks the button just above over a farther one that lines up", async fu
 });
 
 test("profile 7 reads as Dolby Vision while our parser is on, and as LG plays it otherwise", async function () {
-  var src = fs.readFileSync(path.join(APPDIR, "service", "service.js"), "utf8");
+  var src = require("./helpers").serviceSource();
   assert.ok(src.includes('base.p7DolbyVision = kv.P7DV === "1"'));
   assert.ok(src.includes('echo "P7DV=$([ -f \' + W25_P7_DV + \' ] && echo 1 || echo 0)"'));
   assert.ok(src.includes('"P7_DV=/run/dts25/p7-dv"') && src.includes('var W25_P7_DV       = "/run/dts25/p7-dv"'));

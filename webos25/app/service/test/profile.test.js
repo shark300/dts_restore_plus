@@ -6,7 +6,7 @@ var fs = require("node:fs");
 var os = require("node:os");
 var path = require("node:path");
 var spawnSync = require("node:child_process").spawnSync;
-var {service, C, sh, write, run, ok, initFn, SERVICE, ROOT} = require("./helpers");
+var {service, C, sh, pathWithoutGst, write, run, ok, initFn, SERVICE, ROOT} = require("./helpers");
 
 /* A registered dts_audiodec must not displace an exact-matched C2 profile.
  *
@@ -796,7 +796,7 @@ test("every generated C2 script defines $APPBASE before using it", function () {
   // Behavioral: the probe must run to completion under `set -u` on a machine with
   // none of the TV's tools, and still emit its C2 fields. An unbound variable would
   // abort it mid-script with a zero exit from the last successful echo.
-  var r = sh(service.DETECT_PROBE);
+  var r = sh(service.DETECT_PROBE, {PATH: pathWithoutGst()});
   assert.strictEqual(r.status, 0, "probe exited " + r.status + ": " + r.stderr);
   assert.ok(r.stderr.indexOf("unbound variable") === -1,
     "probe hit an unbound variable: " + r.stderr);
@@ -830,7 +830,7 @@ test("the C2 self-test handler maps every case its shell can emit", function () 
 
   // The handler's file map is the consumer. Read it out of the source rather than
   // duplicating the list here, so the test tracks the real mapping.
-  var src = fs.readFileSync(SERVICE, "utf8");
+  var src = require("./helpers").serviceSource();
   var mapLine = src.match(/var files = \{([^}]*)\};/);
   assert.ok(mapLine, "could not find the self-test file map in the handler");
   var mapped = {};

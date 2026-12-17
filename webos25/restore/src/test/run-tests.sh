@@ -64,7 +64,14 @@ RUN apt-get -o APT::Update::Error-Mode=any update && \
     rm -rf /var/lib/apt/lists/*
 DOCKERFILE_EOF
 
-  docker run --rm -i -v "$ROOT:/src:ro" -w /src -e LEGACY="$LEGACY" "$IMAGE" \
+  # In a git worktree, .git is a file naming the main repository's git directory
+  # by its host path: mount that directory at the same path so git works inside.
+  set -- -v "$ROOT:/src:ro"
+  if [ -f "$ROOT/.git" ]; then
+    COMMON="$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+    set -- "$@" -v "$COMMON:$COMMON:ro"
+  fi
+  docker run --rm -i "$@" -w /src -e LEGACY="$LEGACY" "$IMAGE" \
     bash -euo pipefail -s <<'CONTAINER_EOF'
 git config --global --add safe.directory /src
 echo "=== Dependency versions ==="
@@ -435,8 +442,21 @@ if [ "$(uname -s)" = Linux ] && pkg-config --exists gstreamer-audio-1.0 "gstream
       -o "$WORK/test-dtsddp" "$HERE/test-dtsddp.c" \
       $(pkg-config --cflags --libs gstreamer-audio-1.0 gstreamer-base-1.0 libavformat libavcodec libavutil) -lm -ldl
   G_DEBUG=fatal-warnings "$WORK/test-dtsddp" "$HERE"
+  G_DEBUG=fatal-warnings "$WORK/test-dtsddp" "$HERE" cx
 else
   echo "skip  Linux, GStreamer 1.14-1.18 and FFmpeg development files required"
+fi
+
+echo
+echo "=== 18. Dolby Vision RPU normalizer: profile selection, AU splicing, fallback (Linux + GStreamer development files) ==="
+# The native reader/writer part needs LG's librpu_m.so on a TV (build-p7-rpu-tests.sh).
+if [ "$(uname -s)" = Linux ] && pkg-config --exists gstreamer-1.0 2>/dev/null; then
+  $CC -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function \
+      -o "$WORK/test-p7-rpu-normalize" "$HERE/test-p7-rpu-normalize.c" \
+      $(pkg-config --cflags --libs gstreamer-1.0) -ldl
+  G_DEBUG=fatal-warnings "$WORK/test-p7-rpu-normalize" --buffer-only
+else
+  echo "skip  Linux GStreamer development files required"
 fi
 
 echo

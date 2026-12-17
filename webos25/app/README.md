@@ -72,7 +72,7 @@ diagnostic B2/C3/B3 profiles are deliberately non-forceable.
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │  DTS Enabler web app  (io.github.josippapez.dtsenabler)             │
-│  index.html + js/app.js + css/style.css                      │
+│  index.html + js/*.js + css/style.css                        │
 │  - D-pad navigable UI, status panel, Enable/Disable/Uninstall│
 │  - sends NO free-form parameters (methods take none)         │
 │         │ webOS.service.request / PalmServiceBridge          │
@@ -260,6 +260,9 @@ DTS pad from the demuxer, so the fix is library-override-centric.
   `0→290` with a `[downmix]` section in `gstcool.conf`.
 - **Disable:** remove the boot hook, best-effort unmount all overrides +
   gstcool + registry bind. LG's own files were never modified.
+- **DTS-HD (test build):** on kernel `4.4.84-219.jcl4tvmr.6` the Sound screen offers the C1's
+  DTS-HD route (`setHd44Passthrough`, `restore/init_4.4.sh`) without the kernel module. See
+  the C1 profile below.
 - **Uninstall:** disable + `rm -rf /var/lib/webosbrew/dtsenabler/cx`.
 
 ## Features and opt-ins (webOS 25)
@@ -279,19 +282,19 @@ range** card (`index.html:65-161`) with three controls per codec (**DTS** and
 - **Gain** — dB stepper, range `[-20, +20]`, step `0.5`, default `0.0` (the
   original make-up gain, unchanged).
 - **DRC preset** — cycles **Off → Light → Medium → Night** (`index.html:85-92`,
-  `112-119`; cycling logic `stepPreset()`, `js/app.js:300-306`). Maps to the
+  `112-119`; cycling logic `stepPreset()`, `js/audio.js`). Maps to the
   `drc`/`drc_boost`/`drc_cut` config keys per the epic's preset table; the
   service does the actual mapping and clamping, the app only displays the
   name.
 - **Dialogue boost** — centre-channel dB stepper, range `[-10, +10]`, step
   `0.5`, default `0.0` (`index.html:93-100`, `120-127`; `stepCenter()`,
-  `js/app.js:327-333`).
+  `js/audio.js`).
 
 Both new controls share the existing **stepper** idiom (`[-] value [+]`,
 `data-nav` spatial navigation, no `<input type=number>` so no on-screen
 keyboard) already used for gain.
 
-- **Save audio settings** (`js/app.js:354-381`) calls the service's
+- **Save audio settings** (`saveGain()` in `js/audio.js`) calls the service's
   `setMakeupGain({dts, truehd, presetDts, presetThd, centerDts, centerThd})`
   (`service/service.js:1269-1321`), which clamps gain/centre and validates the
   preset against a fixed enum server-side — rejecting anything non-finite or
@@ -300,7 +303,7 @@ keyboard) already used for gain.
   the bare-float gain line first (preserving the legacy format), then
   `drc=`/`drc_boost=`/`drc_cut=`/`center=` lines, written temp-file-then-`mv`
   so a decoder never reads a half-written value.
-- On load (and Refresh), the panel calls `loadGain()` (`js/app.js:337-352`),
+- On load (and Refresh), the panel calls `loadGain()` (`js/audio.js`),
   which calls the service's `getMakeupGain()` (`service/service.js:1329-1354` —
   reads both files back, deriving the displayed preset name from the raw
   `(drc, drc_boost, drc_cut)` tuple since the config contract has no separate
@@ -323,7 +326,7 @@ The **A/B compare** block at the bottom of the same card (`index.html:133-161`)
 removes that class of doubt: one press renders the bundled DTS clip **twice**
 on-device and reports a measured number, not an impression.
 
-- **Render A/B** (`doAbRender()`, `js/app.js:410-450`) calls the service's
+- **Render A/B** (`doAbRender()`, `js/audio.js`) calls the service's
   `abPreview()` (`service/service.js:1362-1433`). It takes **no parameters** —
   variant **B** is read from the on-disk `gain.conf`, never from the caller —
   and produces:
@@ -493,11 +496,14 @@ webos25/app/
 ├── icon.svg                  # placeholder launcher icon (convert to icon.png)
 ├── index.html                # status panel + Enable/Disable/Uninstall UI
 ├── css/style.css             # TV-remote styling + focus ring
-├── js/app.js                 # controller: detect/status/enable/disable/uninstall, D-pad nav
+├── js/                       # controller (plain scripts sharing globals, loaded in index.html order):
+│   │                         #   core.js (service bridge, DOM helpers), render-status.js, actions.js,
+│   │                         #   receiver.js, screens.js, audio.js, nav.js (D-pad), app.js (startup, loads last)
 ├── service/
 │   ├── package.json          # JS service manifest
 │   ├── services.json         # Luna service + method registration
-│   └── service.js            # detect + per-profile mechanism builders + exec
+│   ├── service.js            # entry point: requires lib/ (Luna methods register on load)
+│   └── lib/                  # one CommonJS module per area (detect, shell builders, Luna methods, ...)
 ├── payload/
 │   ├── webos25/              # <- drop libgstdtsdec.so + libgstadecswitch.so (see README)
 │   │   ├── .gitkeep
@@ -625,7 +631,7 @@ The boot-script side is `restore/init_dts25.sh`.
   which lifts only that list on the TV, and the choice then says "Trying it: not tested on
   this TV." Turning the choice off or Remove deletes it.
   Nothing else can be pressed past: kernel module refusals, a C1 kernel other than
-  `4.4.84-229.kcl4tv.6`, firmware drift, DTS being off, the TV's output settings, another app's
+  `4.4.84-229.kcl4tv.6` (a CX's other than `4.4.84-219.jcl4tvmr.6`), firmware drift, DTS being off, the TV's output settings, another app's
   `arccontroller.env` and an `edidType` without a DTS form stay greyed. An untested kernel the
   module fits and a TV not on the tested list keep their own Try anyway.
   - **DTS** writes the `passthrough` flag and starts the sound-output watcher. While the
@@ -640,6 +646,9 @@ The boot-script side is `restore/init_dts25.sh`.
     module that stays until the TV restarts, so it takes a second press. On LG libraries that
     are not the analysed builds that press also writes `4.4/try-untested-libs`, and
     `restore/init_4.4.sh` then writes `sink-ok` and `ddp-ok` for them.
+  - **DTS-HD** (CX on kernel `4.4.84-219.jcl4tvmr.6`, test build) is the C1's DTS-HD without
+    the kernel module and without Full-rate. Its LG libraries are on no analysed list, so it
+    always takes the second press. Nobody has played it on a CX yet.
   - **Full-rate DTS-HD (experimental)**, a switch shown while the C1 sends DTS-HD, calls
     `setHd44Hbr`. On writes the `4.4/hbr` marker and runs `init_4.4.sh`, which sets
     `earc_route` to 8 channels at 192 kHz; `dtsddp` then sends 768 kHz bursts, so frames too
