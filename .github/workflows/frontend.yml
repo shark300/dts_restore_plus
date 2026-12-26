@@ -1,17 +1,9 @@
-name: Frontend compatibility
+name: Chromium sandbox probe
 
 on:
-  workflow_dispatch:
   push:
-    paths:
-      - '.github/workflows/frontend.yml'
-      - '.github/scripts/**'
-      - 'webos25/app/**'
-  pull_request:
-    paths:
-      - '.github/workflows/frontend.yml'
-      - '.github/scripts/**'
-      - 'webos25/app/**'
+    branches: [ci/probe-chromium-sandbox-24.04]
+    paths: ['.github/workflows/frontend.yml']
 
 permissions:
   contents: read
@@ -73,25 +65,28 @@ jobs:
           echo "$SHA256  chrome.zip" | sha256sum --check
           unzip -q chrome.zip
           echo "CHROME=$PWD/$binary" >> "$GITHUB_ENV"
-      # Old Chromium sandboxes crash on newer Linux hosts. Isolate the whole
-      # test (including its loopback server) without external network access.
-      - name: Check frontend startup
+      - name: Run with Chromium's default sandbox
+        shell: bash
         run: |
-          if ! command -v bwrap >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y bubblewrap
-          fi
-          # Older Chromium builds cannot parse newer Fontconfig configurations.
-          echo '<fontconfig><dir>/usr/share/fonts/truetype/dejavu</dir><cachedir>/tmp</cachedir></fontconfig>' > "$RUNNER_TEMP/fonts.conf"
-          # Ubuntu 24.04 restricts unprivileged network setup. Drop privileges before running Node.
-          sudo bwrap --unshare-net --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try \
-            --die-with-parent --new-session --clearenv \
-            --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
-            --proc /proc --dev /dev --perms 1777 --tmpfs /tmp \
-            --setenv HOME /tmp --setenv PATH /usr/bin \
-            --ro-bind "$RUNNER_TEMP/fonts.conf" /fonts.conf --setenv FONTCONFIG_FILE /fonts.conf \
-            --ro-bind "$(command -v node)" /node --ro-bind "$(dirname "$CHROME")" /browser \
-            --dir /webos25 --dir /.github \
-            --ro-bind "$PWD/webos25/app" /webos25/app --ro-bind "$PWD/.github/scripts" /.github/scripts \
-            --chdir / /usr/bin/setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups --no-new-privs \
-            /node /.github/scripts/frontend.js "/browser/$(basename "$CHROME")" --isolated
+          ulimit -c 0
+          export FONTCONFIG_FILE="$RUNNER_TEMP/fonts.conf"
+          echo "<fontconfig><dir>/usr/share/fonts/truetype/dejavu</dir><cachedir>$RUNNER_TEMP</cachedir></fontconfig>" > "$FONTCONFIG_FILE"
+          cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns || true
+          ls -l "$(dirname "$CHROME")"/*sandbox* || true
+          node .github/scripts/frontend.js "$CHROME" &
+          test_pid=$!
+          observed=0
+          while kill -0 "$test_pid" 2>/dev/null; do
+            renderer=$(pgrep -f "^$CHROME .*--type=renderer" | head -1 || true)
+            if [[ -n "$renderer" && -r "/proc/$renderer/status" ]]; then
+              echo "Renderer PID $renderer"
+              grep -E '^(NSpid|NoNewPrivs|Seccomp|CapEff):' "/proc/$renderer/status" || true
+              if grep -Eq '^Seccomp:[[:space:]]+2$' "/proc/$renderer/status"; then
+                observed=1
+                break
+              fi
+            fi
+            sleep 0.1
+          done
+          wait "$test_pid"
+          test "$observed" = 1
