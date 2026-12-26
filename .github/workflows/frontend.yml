@@ -73,25 +73,15 @@ jobs:
           echo "$SHA256  chrome.zip" | sha256sum --check
           unzip -q chrome.zip
           echo "CHROME=$PWD/$binary" >> "$GITHUB_ENV"
-      # Old Chromium sandboxes crash on newer Linux hosts. Isolate the whole
-      # test (including its loopback server) without external network access.
+      # Run the browser and its local test server together without external network access.
       - name: Check frontend startup
         run: |
-          if ! command -v bwrap >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y bubblewrap
-          fi
           # Older Chromium builds cannot parse newer Fontconfig configurations.
           echo '<fontconfig><dir>/usr/share/fonts/truetype/dejavu</dir><cachedir>/tmp</cachedir></fontconfig>' > "$RUNNER_TEMP/fonts.conf"
-          # Ubuntu 24.04 restricts unprivileged network setup. Drop privileges before running Node.
-          sudo bwrap --unshare-net --unshare-pid --unshare-ipc --unshare-uts --unshare-cgroup-try \
-            --die-with-parent --new-session --clearenv \
-            --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
-            --proc /proc --dev /dev --perms 1777 --tmpfs /tmp \
-            --setenv HOME /tmp --setenv PATH /usr/bin \
-            --ro-bind "$RUNNER_TEMP/fonts.conf" /fonts.conf --setenv FONTCONFIG_FILE /fonts.conf \
-            --ro-bind "$(command -v node)" /node --ro-bind "$(dirname "$CHROME")" /browser \
-            --dir /webos25 --dir /.github \
-            --ro-bind "$PWD/webos25/app" /webos25/app --ro-bind "$PWD/.github/scripts" /.github/scripts \
-            --chdir / /usr/bin/setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups --no-new-privs \
+          docker run --rm --network none --read-only --tmpfs /tmp \
+            --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+            -e HOME=/tmp -e FONTCONFIG_FILE=/fonts.conf -v "$RUNNER_TEMP/fonts.conf:/fonts.conf:ro" \
+            -v /usr:/usr:ro -v "$(command -v node):/node:ro" -v "$(dirname "$CHROME"):/browser:ro" \
+            -v "$PWD/webos25/app:/webos25/app:ro" -v "$PWD/.github/scripts:/.github/scripts:ro" \
+            ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 \
             /node /.github/scripts/frontend.js "/browser/$(basename "$CHROME")" --isolated
