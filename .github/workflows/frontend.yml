@@ -6,11 +6,13 @@ on:
     paths:
       - '.github/workflows/frontend.yml'
       - '.github/scripts/frontend.js'
+      - '.github/scripts/package*.json'
       - 'webos25/app/**'
   pull_request:
     paths:
       - '.github/workflows/frontend.yml'
       - '.github/scripts/frontend.js'
+      - '.github/scripts/package*.json'
       - 'webos25/app/**'
 
 permissions:
@@ -62,6 +64,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: .github/scripts
       - name: Fetch and verify browser
         env:
           BUILD: ${{ matrix.build }}
@@ -81,7 +85,7 @@ jobs:
           echo "CHROME=$PWD/$binary" >> "$GITHUB_ENV"
       # Old Chromium sandboxes crash on newer Linux hosts. Isolate the whole
       # test (including its loopback server) without external network access.
-      - name: Check frontend startup
+      - name: Check frontend startup and CSS support
         run: |
           if ! command -v bwrap >/dev/null; then
             sudo apt-get update
@@ -89,6 +93,7 @@ jobs:
           fi
           bwrap --unshare-all --die-with-parent --new-session --clearenv \
             --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 \
+            --ro-bind "$PWD/.github/scripts/node_modules" /node_modules \
             --proc /proc --dev /dev --tmpfs /tmp \
             --setenv HOME /tmp --setenv PATH /usr/bin \
             --ro-bind "$(command -v node)" /node --ro-bind "$(dirname "$CHROME")" /browser \

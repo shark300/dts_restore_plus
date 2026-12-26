@@ -1,7 +1,8 @@
 "use strict";
 
-// Run from the repo root: node .github/scripts/frontend.js /path/to/chrome 68
+// First run npm ci --prefix .github/scripts. From the repo root: node .github/scripts/frontend.js /path/to/chrome 68
 const fs = require("node:fs");
+const postcss = require("postcss");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
@@ -21,6 +22,31 @@ if (isolation === "--isolated") {
     `<fontconfig><dir>/usr/share/fonts/truetype/dejavu</dir><cachedir>${profile}</cachedir></fontconfig>`);
 }
 
+// CSSOM drops unsupported declarations. Parse the source once and keep its locations.
+const styles = [];
+for (const name of fs.readdirSync(path.join(root, "css")).filter(n => n.endsWith(".css"))) {
+  const file = "webos25/app/css/" + name;
+  const rules = new Map();
+  postcss.parse(fs.readFileSync(file, "utf8"), { from: file }).walkDecls(decl => {
+    if (decl.parent.type !== "rule" || decl.prop.startsWith("--")) return;
+    const key = decl.prop + ": " + decl.value;
+    if (!rules.has(key)) rules.set(key, { file, prop: decl.prop, value: decl.value, lines: [] });
+    rules.get(key).lines.push(decl.source.start.line);
+  });
+  styles.push(...rules.values());
+}
+
+function warnAboutCSS(indices) {
+  for (const i of indices) {
+    const { file, prop, value, lines } = styles[i];
+    const locations = lines.length > 1 ? ` (lines ${lines.join(", ")})` : "";
+    const message = `Chromium ${major} does not support ${prop}: ${value}${locations}`;
+    const escape = s => s.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+    const location = escape(file).replace(/:/g, "%3A").replace(/,/g, "%2C");
+    console.log(`::warning file=${location},line=${lines[0]}::${escape(message)}`);
+  }
+}
+
 let browser, completed = 0;
 process.exitCode = 1;
 
@@ -29,7 +55,8 @@ const server = http.createServer((req, res) => {
   if (req.method === "POST" && url.pathname === "/results") {
     let report = "";
     req.setEncoding("utf8").on("data", chunk => report += chunk).on("end", () => {
-      const { index, errors, version } = JSON.parse(report);
+      const { index, errors, version, unsupported } = JSON.parse(report);
+      if (index === 0) warnAboutCSS(unsupported);
       if (version !== major) errors.push("Expected Chromium " + major + ", got " + version);
       console.log(cases[index], errors.length ? errors : "OK");
       failures += errors.length;
@@ -45,7 +72,8 @@ const server = http.createServer((req, res) => {
   if (url.pathname === "/") {
     const index = Number(url.searchParams.get("case"));
     const status = require(path.join(profiles, cases[index]));
-    const args = JSON.stringify([index, cases.length, status]).replace(/</g, "\\u003c");
+    const declarations = index === 0 ? styles.map(s => [s.prop, s.value]) : [];
+    const args = JSON.stringify([index, cases.length, status, declarations]).replace(/</g, "\\u003c");
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     return res.end(html.replace("</head>", () => `<script>(${check})(...${args})</script></head>`));
   }
@@ -71,7 +99,11 @@ server.listen(0, "127.0.0.1", () => {
 });
 
 // Injected before the app scripts. The fixture replaces Luna.
-function check(index, count, status) {
+function check(index, count, status, declarations) {
+  const unsupported = [];
+  declarations.forEach(([prop, value], i) => {
+    if (!CSS.supports(prop, value)) unsupported.push(i);
+  });
   const errors = [];
   localStorage.clear();
   window.addEventListener("error", e => errors.push(e.message));
@@ -86,7 +118,7 @@ function check(index, count, status) {
       errors.push("The app did not load the expected TV profile");
     }
     const version = navigator.userAgent.match(/Chrome\/(\d+)/)[1];
-    await fetch("/results", { method: "POST", body: JSON.stringify({ index, errors, version }) });
+    await fetch("/results", { method: "POST", body: JSON.stringify({ index, errors, version, unsupported }) });
     if (index + 1 < count) location.search = "?case=" + (index + 1);
   });
 }
