@@ -1,0 +1,28 @@
+name: FEL diagnostics test build
+on:
+  push:
+    branches: [fel-buffer-pressure-diagnostics-build]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fel:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build and validate the FEL plugin
+        run: |
+          mkdir -p "$RUNNER_TEMP/fel-diagnostics"
+          bash webos25/restore/build-fel.sh "$RUNNER_TEMP/fel-diagnostics"
+          git rev-parse HEAD^ > "$RUNNER_TEMP/fel-diagnostics/source-commit.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fel-diagnostics-webos25-26
+          path: |
+            ${{ runner.temp }}/fel-diagnostics/libgstdovifel.so
+            ${{ runner.temp }}/fel-diagnostics/BUILD-REPORT.txt
+            ${{ runner.temp }}/fel-diagnostics/source-commit.txt
+          if-no-files-found: error
