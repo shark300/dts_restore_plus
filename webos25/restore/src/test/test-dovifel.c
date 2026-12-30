@@ -432,6 +432,80 @@ more_buffers (GArray * film, GArray * refused)
   CHECK (buffers_asked () == none, "and gives them back");
 }
 
+static void
+buffer_pressure (void)
+{
+  DoviFelConv self = { 0 };
+  FelShvcUnit unit = { 0 };
+  gchar *log = NULL;
+
+  if (dovifel_webos26 ()) {
+    static const gchar *const pools[] = {
+      "0x56c00000\t0xef00000\tvpb\n",
+      "0x56c00000\t0xf000000\tvpb\n",
+      "0x56c00000\t0x12c00000\tvpb\n"
+    };
+
+    for (guint i = 0; i < G_N_ELEMENTS (pools); i++) {
+      g_file_set_contents (DOVIFEL_MEMORY_POOLS, pools[i], -1, NULL);
+      conv_want_more_buffers (&self, TRUE);
+      CHECK (self.pressure_limit == 8 + i, "modeled capacity follows the %u extra buffers requested", i);
+      conv_want_more_buffers (&self, FALSE);
+      CHECK (self.pressure_limit == 0, "no capacity after releasing the decoder");
+    }
+  }
+  remove (DOVIFEL_LOG);
+  unit.modeled_buffers = 10;
+  conv_buffer_pressure (&self, &unit);
+  CHECK (self.pressure_frames == 0, "no buffer pressure model without a configured limit");
+
+  self.pressure_limit = 10;
+  unit.modeled_buffers = 0;
+  conv_buffer_pressure (&self, &unit);
+  unit.modeled_buffers = 8;
+  conv_buffer_pressure (&self, &unit);
+  unit.modeled_buffers = 9;
+  unit.pts = 123;
+  conv_buffer_pressure (&self, &unit);
+  unit.pts = 124;
+  conv_buffer_pressure (&self, &unit);
+  unit.modeled_buffers = 10;
+  unit.pts = 125;
+  conv_buffer_pressure (&self, &unit);
+  CHECK (self.pressure_frames == 4 && self.pressure_peak == 10 && self.pressure_near == 2
+      && self.pressure_at == 1 && self.pressure_over == 0, "pressure counts made pictures only");
+  conv_pressure_summary (&self);
+  conv_pressure_summary (&self);
+  CHECK (self.pressure_frames == 0 && self.pressure_peak == 0 && self.pressure_limit == 10,
+      "summary resets counts but keeps the decoder's configured limit");
+  if (g_file_get_contents (DOVIFEL_LOG, &log, NULL, NULL)) {
+    const gchar *summary = strstr (log, "FEL buffer pressure summary:");
+
+    CHECK (strstr (log, "WARNING: modeled=9/10, pts_ns=123")
+        && !strstr (log, "pts_ns=124")
+        && strstr (log, "CRITICAL: modeled=10/10, pts_ns=125")
+        && strstr (log, "modeled peak=10/10, frames=4, near=2, at=1, over=0")
+        && summary && !strstr (summary + 1, "FEL buffer pressure summary:"),
+        "only a new high-water mark near the limit is logged, with one summary");
+  } else {
+    CHECK (FALSE, "pressure log is readable");
+  }
+  g_free (log);
+
+  for (guint limit = 8; limit <= 10; limit++) {
+    self.pressure_limit = limit;
+    unit.modeled_buffers = limit - 1;
+    conv_buffer_pressure (&self, &unit);
+    unit.modeled_buffers = limit;
+    conv_buffer_pressure (&self, &unit);
+    unit.modeled_buffers = limit + 1;
+    conv_buffer_pressure (&self, &unit);
+    CHECK (self.pressure_frames == 3 && self.pressure_near == 1 && self.pressure_at == 1
+        && self.pressure_over == 1, "model capacity %u: near, at and over", limit);
+    conv_pressure_summary (&self);
+  }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -523,6 +597,7 @@ main (int argc, char **argv)
   player_free (player);
 
   more_buffers (film, refused);
+  buffer_pressure ();
 
   g_print ("%s\n", failed ? "FAILED" : "all good");
   return failed != 0;
