@@ -479,13 +479,13 @@ buffer_pressure (void)
   CHECK (self.pressure_frames == 0 && self.pressure_peak == 0 && self.pressure_limit == 10,
       "summary resets counts but keeps the decoder's configured limit");
   if (g_file_get_contents (DOVIFEL_LOG, &log, NULL, NULL)) {
-    const gchar *summary = strstr (log, "FEL buffer pressure summary:");
+    const gchar *summary = strstr (log, "FEL picture buffers:");
 
-    CHECK (strstr (log, "WARNING: modeled=9/10, pts_ns=123")
-        && !strstr (log, "pts_ns=124")
-        && strstr (log, "CRITICAL: modeled=10/10, pts_ns=125")
-        && strstr (log, "modeled peak=10/10, frames=4, near=2, at=1, over=0")
-        && summary && !strstr (summary + 1, "FEL buffer pressure summary:"),
+    CHECK (strstr (log, "FEL needs 9 of 10 modeled picture buffers at 0:00:00.000000123")
+        && !strstr (log, "0:00:00.000000124")
+        && strstr (log, "FEL reaches the modeled picture buffer limit (10/10) at 0:00:00.000000125")
+        && strstr (log, "modeled peak 10/10, 4 pictures, 2 near the limit, 1 at the limit, 0 over")
+        && summary && !strstr (summary + 1, "FEL picture buffers:"),
         "only a new high-water mark near the limit is logged, with one summary");
   } else {
     CHECK (FALSE, "pressure log is readable");

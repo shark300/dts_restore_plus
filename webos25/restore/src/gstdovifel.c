@@ -220,7 +220,7 @@ static void
 conv_buffer_pressure (DoviFelConv * self, const FelShvcUnit * unit)
 {
   guint buffers = unit->modeled_buffers, limit = self->pressure_limit;
-  const gchar *level;
+  gchar *note;
 
   if (!buffers || !limit)
     return;
@@ -236,9 +236,17 @@ conv_buffer_pressure (DoviFelConv * self, const FelShvcUnit * unit)
   self->pressure_peak = buffers;
   if (buffers < limit - 1)
     return;
-  level = buffers >= limit ? "CRITICAL" : "WARNING";
-  conv_note ("FEL buffer pressure %s: modeled=%u/%u, pts_ns=%" G_GINT64_FORMAT,
-      level, buffers, limit, (gint64) unit->pts);
+  if (buffers > limit)
+    note = g_strdup_printf ("FEL exceeds the modeled picture buffer limit (%u/%u)", buffers, limit);
+  else if (buffers == limit)
+    note = g_strdup_printf ("FEL reaches the modeled picture buffer limit (%u/%u)", buffers, limit);
+  else
+    note = g_strdup_printf ("FEL needs %u of %u modeled picture buffers", buffers, limit);
+  if (unit->pts >= 0)
+    conv_note ("%s at %" GST_TIME_FORMAT, note, GST_TIME_ARGS ((GstClockTime) unit->pts));
+  else
+    conv_note ("%s at unknown time", note);
+  g_free (note);
 }
 
 /* A playback may contain several seeks. Report once at EOS or when it stops. */
@@ -246,8 +254,9 @@ static void
 conv_pressure_summary (DoviFelConv * self)
 {
   if (self->pressure_frames)
-    conv_note ("FEL buffer pressure summary: modeled peak=%u/%u, frames=%" G_GUINT64_FORMAT
-        ", near=%" G_GUINT64_FORMAT ", at=%" G_GUINT64_FORMAT ", over=%" G_GUINT64_FORMAT,
+    conv_note ("FEL picture buffers: modeled peak %u/%u, %" G_GUINT64_FORMAT
+        " pictures, %" G_GUINT64_FORMAT " near the limit, %" G_GUINT64_FORMAT
+        " at the limit, %" G_GUINT64_FORMAT " over",
         self->pressure_peak, self->pressure_limit, self->pressure_frames,
         self->pressure_near, self->pressure_at, self->pressure_over);
   self->pressure_peak = 0;
