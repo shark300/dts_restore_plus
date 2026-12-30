@@ -17,7 +17,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/fel-diagnostics"
           bash webos25/restore/build-fel.sh "$RUNNER_TEMP/fel-diagnostics"
-          git rev-parse HEAD^ > "$RUNNER_TEMP/fel-diagnostics/source-commit.txt"
+          git rev-parse HEAD > "$RUNNER_TEMP/fel-diagnostics/source-commit.txt"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: fel-diagnostics-webos25-26
