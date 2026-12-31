@@ -446,6 +446,40 @@ The examined older C2/C3 firmware contains the native element immersive metadata
 project's GStreamer pipeline has not been demonstrated and is outside
 the scope of this change.
 
+## Receiver capability in the Dolby popup decision
+
+The six C4–C6 firmware releases listed under [Firmware evidence](#firmware-evidence)
+use two distinct inputs for ARC playback. The track's `immersive` value
+describes the audio being played. The receiver's `earcATMOS` flag tells
+the popup logic whether the connected device supports Atmos.
+
+In `arccontroller`, `ArcController::sendArcState()` reports both
+`earcATMOS` and `earcMatProfile`. In all six `audiod` builds, the ARC
+capability reaches the popup decision through the following steps.
+
+1. `TVManager::getARCStateCallback()` reads `earcATMOS` with
+   `pbnjson::JValue::asBool(bool&)` and passes the result to
+   `ModuleManager::notifyUpdateDeviceAtmosCapablity()` (LG's spelling).
+2. The corresponding virtual method in `DolbyManager`,
+   `eventUpdateDeviceAtmosCapability()`, stores the flag.
+3. `isActiveSoundOutArcAndSoundBarSupportAtmos()` reads that flag.
+   `dolbyAtmosVisionPopup()` branches on the result of this check.
+
+On the C4 (43.21.96), `getARCState` returned `earcATMOS=true` and
+`earcMatProfile=matprofile3`. Receiver support alone cannot establish
+whether a particular track triggered a popup. None of the six examined
+`audiod` binaries contains the literal key `earcMatProfile`. The trace
+establishes no direct role for that field in the popup decision.
+
+### Codec latency
+
+`ArcController::setARCDeviceInfo()` sends `codecLatencyTime` and
+`offsetGain` to `luna://com.webos.service.audio/tv/setARCDeviceInfo`.
+The Atmos names `DDP_ATMOS`, `MAT2PCM_ATMOS` and `TrueHD_ATMOS` identify
+entries in the latency table. In `audiod`, `QualityManager::_setARCDeviceInfo()`
+forwards the settings to `AudioMixer::setSettings()`. This request
+carries neither `earcATMOS` nor the track's `immersive` value.
+
 ## Dolby notification machinery
 
 All 12 examined webOS 22–26 `audiod` binaries contain the following
@@ -689,6 +723,15 @@ None of these builds match the HD passthrough allowlist.
 | C4 | `9f562514c7b87120b6ccae05f2955a0dee40f4287a7824c11ab5a6afc302cc16` | `2193f2863f61a63adc3a12f35b1ab97cde1b9546` |
 | C5 | `319498ec5460a94839eb8225d5cdd76bfb86aa518e8b627069df5d90f4d21f77` | `427c751d40eb69b641741eefa7eed51689245e97` |
 | C6 | `c60e797dc7fbf9c8b6999dca7e9f83b57b842d5f6482e650cb0d2417c8a39849` | `e227dd20e371bba26d5997cd68a7ccd0c6a0ecd5` |
+
+### `/usr/sbin/arccontroller`
+
+| Model and firmware | webOS | SHA-256 | ELF build ID |
+|---|---|---|---|
+| C4 23.23.30 | 24 | `c0dd82f5acc26304f70f866a5ed2f39a3351f78711885e6954e7ec7f1e1c1fc7` | `55cb096ea770243d47aa2edaf29bb310aa224ce1` |
+| C4/C5 33.31.69 | 25 | `29d640ae64eb2d9dd4496ae33b6b2257e9ad8a14b4d97d335ed742f1f75d5d0a` | `c070b0e65cb146f5f14dc7b745cab04ecbdd9c83` |
+| C4/C5 43.21.96 | 26 | `8a7cd16899e1bef396ed50cf85fc1a5a1026802e4b6445f699ce8c06877dd102` | `49a792aac7d9ab72f72f0ad9b8988c2a578fbc91` |
+| C6 43.21.98 | 26 | `53b9cc7443cea8e1d46b5297ad39cc399b0ec6d9755ed628dfa0732c7f3b0edb` | `5dfe45fa78698d3ad42ebf03819989a92cb2b9bc` |
 
 ### `/usr/sbin/audiod`
 
