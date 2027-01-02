@@ -91,7 +91,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sysroot', required=True, type=Path)
     parser.add_argument('--gst-prefix', required=True, type=Path)
-    parser.add_argument('--sdk', required=True, type=Path)
+    parser.add_argument('--sdk', type=Path, help='webOS SDK for the seek probe')
+    parser.add_argument('--cc', default='arm-linux-gnueabi-gcc')
+    parser.add_argument('--pkg-config', default='pkg-config')
+    parser.add_argument('--library-path', default='', help='additional ARM runtime library directories')
     parser.add_argument('--plugin', type=Path, default=RESTORE / 'demux-out/libgstisomp4.so')
     args = parser.parse_args()
     prefix, root = args.gst_prefix.resolve(), args.sysroot.resolve()
@@ -110,8 +113,10 @@ def main():
         env.update(GST_REGISTRY_FORK='no', GST_PLUGIN_SYSTEM_PATH_1_0='',
                    GST_DEBUG='qtdemux:5,GST_ELEMENT_PADS:4', GST_DEBUG_NO_COLOR='1',
                    G_DEBUG='fatal-criticals')
-        qemu = ['qemu-arm', '-L', work, '-E',
-                f'LD_LIBRARY_PATH={prefix}/lib:{root}/lib:{root}/usr/lib']
+        libraries = [str(prefix / 'lib'), str(root / 'lib'), str(root / 'usr/lib')]
+        if args.library_path:
+            libraries.append(args.library_path)
+        qemu = ['qemu-arm', '-L', work, '-E', 'LD_LIBRARY_PATH=' + ':'.join(libraries)]
         command = [*qemu, prefix / 'bin/gst-launch-1.0', '-v', 'filesrc', 'location=input.mp4',
                    'smart-properties=smart-properties,dolby-vision-support=(boolean)true']
         for mode, queue in [('pull', []), ('push', ['!', 'queue'])]:
@@ -148,11 +153,13 @@ def main():
 
         # Reuse the transport stream probe. Its flush handler discards all
         # pre-seek output. At 24 fps a seek to one second starts at picture 24.
-        tools = args.sdk.resolve() / 'bin'
-        flags = subprocess.check_output([tools / 'pkg-config', '--cflags', '--libs',
-                                         'gstreamer-1.0'], text=True)
+        cc, pkg_config = args.cc, args.pkg_config
+        if args.sdk:
+            tools = args.sdk.resolve() / 'bin'
+            cc, pkg_config = tools / 'arm-webos-linux-gnueabi-gcc', tools / 'pkg-config'
+        flags = subprocess.check_output([pkg_config, '--cflags', '--libs', 'gstreamer-1.0'], text=True)
         probe = work / 'probe'
-        subprocess.run([tools / 'arm-webos-linux-gnueabi-gcc', '-o', probe,
+        subprocess.run([cc, '-o', probe,
                         RESTORE / 'src/test/m2ts-p7/probe.c', *shlex.split(flags)], check=True)
         data, _, _, expected = fixture(dvh1=True, start=24)
         (work / 'input.mp4').write_bytes(data)
