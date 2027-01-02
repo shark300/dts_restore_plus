@@ -881,6 +881,14 @@ The boot-script side is `restore/init_dts25.sh`.
   `/run/dts25/fel`, 4 with the driver's `vdec_lite_model` at N and otherwise 2, and the plugin
   reads it there. `init_4.4.sh` keeps the plugin in its own registry while that file exists. The switch is
   shown while DTS is on, and greyed out with the reason where it can't work.
+- **Dolby Vision profile 4 (FEL)** (experimental, off by default): a separate switch for
+  the new video decoder, dependent on Full Dolby Vision. `setDvP4Fel` writes or removes
+  `dts25/dv-p4-fel` and rescans the registry through the installed boot script. The modern
+  FEL plugin registers `dovip4felparse` only with this marker and the new decoder. Status
+  checks the live registry rather than just the choice. No profile 4 factory on C1/G1;
+  the profile 7 switch and parser retain their existing behaviour. The colours are
+  approximate, and only a short lab sample has played on a C4. See
+  [Dolby Vision profile 4 FEL](../README.md#dolby-vision-profile-4-fel-experimental).
 - **DTS as Dolby Digital Plus 5.1** (experimental): a switch on a Realtek webOS 5 TV, shown while DTS is on and
   where the TV loads the converter. It calls `setDtsEac3`, which writes `installed/dtsc1/eac3` and
   stages the converter in `installed/cx/eac3/`. The boot script adds that folder to the registry

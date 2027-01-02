@@ -186,6 +186,10 @@ function status(message) {
         base.dvFelRequested = kv.DV_FEL === "1";
         base.dvFelReady = kv.DV_FEL_LIVE === "1";
         base.dvFelAvailable = base.dtsActive && base.p7DolbyVision && kv.FEL_PAYLOAD === "1" && kv.FEL_DECODER === "1";
+        base.dvP4FelRequested = kv.DV_P4_FEL === "1";
+        base.dvP4FelReady = base.dvFelReady && kv.DV_P4_FEL_LIVE === "1";
+        base.dvP4FelAvailable = base.dvFelAvailable && kv.FEL_P4_DECODER === "1";
+        base.dvP4FelPayload = kv.FEL_P4_PAYLOAD === "1";
         base.truehdNativeRequested = kv.TRUEHD_NATIVE === "1";
         base.truehdAtmosRequested = kv.THD_ATMOS === "1";
         base.truehdAtmosAvailable = kv.THD_ATMOS_KNOWN === "1";

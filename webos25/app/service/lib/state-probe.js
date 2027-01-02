@@ -66,6 +66,9 @@ var W25_SINK_TRY_FLAG = require("./w25-optin").W25_SINK_TRY_FLAG;
 var W25_PLAIN_TRY_FLAG = require("./w25-optin").W25_PLAIN_TRY_FLAG;
 var w25HdReadinessSteps = require("./w25-optin").w25HdReadinessSteps;
 var w25FelWantedSh = require("./w25-optin").w25FelWantedSh;
+var W25_DV_P4_FEL_FLAG = require("./w25-optin").W25_DV_P4_FEL_FLAG;
+var w25P4FelDecoderSh = require("./w25-optin").w25P4FelDecoderSh;
+var w25P4FelLiveSh = require("./w25-optin").w25P4FelLiveSh;
 var w25EdidStockSh = require("./w25-optin").w25EdidStockSh;
 var w25HdmiDtsState = require("./w25-optin").w25HdmiDtsState;
 
@@ -121,6 +124,12 @@ function w25StatusProbe() {
     APPBASE_PRELUDE,
     'echo "FEL_PAYLOAD=$({ [ -s ' + W25_DMX_DEST + '/libgstdovifel.so ] || [ -s "' + PAYLOAD_W25_DMX + '/libgstdovifel.so" ]; } && echo 1 || echo 0)"',
     'echo "FEL_DECODER=$(grep -q shvc-layer /usr/lib/gstreamer-1.0/libgstlxvideodec.so 2>/dev/null && echo 1 || echo 0)"',
+    w25P4FelDecoderSh(),
+    w25P4FelLiveSh(),
+    'echo "DV_P4_FEL=$([ -f ' + W25_DV_P4_FEL_FLAG + ' ] && echo 1 || echo 0)"',
+    'echo "DV_P4_FEL_LIVE=$(w25_p4_fel_live && echo 1 || echo 0)"',
+    'echo "FEL_P4_DECODER=$(w25_p4_fel_decoder && echo 1 || echo 0)"',
+    'echo "FEL_P4_PAYLOAD=$(grep -q dovip4felparse ' + W25_DMX_DEST + '/libgstdovifel.so 2>/dev/null && echo 1 || echo 0)"',
     'echo "TRUEHD_NATIVE=$([ -f ' + W25_TRUEHD_NATIVE_FLAG + ' ] && echo 1 || echo 0)"',
     'echo "THD_ATMOS=$([ -f ' + W25_THD_ATMOS_FLAG + ' ] && echo 1 || echo 0)"',
     'echo "THD_ATMOS_KNOWN=$(' + w25ThdAtmosKnownSh() + ' && echo 1 || echo 0)"',

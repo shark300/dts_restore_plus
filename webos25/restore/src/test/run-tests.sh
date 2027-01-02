@@ -560,6 +560,9 @@ $CC -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefin
     -Wno-unused-function -o "$WORK/test-felshvc-area" "$HERE/test-felshvc-area.c" -lm
 "$WORK/test-felshvc-area"
 $CC -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Wno-unused-parameter \
+    -Wno-unused-function -o "$WORK/test-felshvc-p4" "$HERE/test-felshvc-p4.c" -lm
+"$WORK/test-felshvc-p4"
+$CC -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Wno-unused-parameter \
     -Wno-unused-function -o "$WORK/test-felshvc-kept" "$HERE/test-felshvc-kept.c" -lm
 "$WORK/test-felshvc-kept" "$HERE/dovifel/film.hevc"
 # The clips are pictures of moving boxes with metadata of our own, one with a full and one with a minimal enhancement layer.

@@ -204,7 +204,7 @@ grep 'gstreamer-1.0\|gst_1_0_registry\|gstcool.conf\|device_codec_capability' /p
 # What the media pipeline will load: the live registry, read without updating it.
 REG=/mnt/flash/data/gst_1_0_registry.arm.bin
 live_registry() {
-  for e in dtsdec adecswitch truehdmat avdec_truehd truehddec dtseac3parse; do
+  for e in dtsdec adecswitch truehdmat avdec_truehd truehddec dtseac3parse dovifelparse dovip4felparse; do
     r=$(GST_REGISTRY_1_0=$REG GST_REGISTRY_UPDATE=no GST_REGISTRY_FORK=no gst-inspect-1.0 "$e" 2>/dev/null |
       grep -E '^  (Filename|Rank)' | tr -s ' ' | tr '\n' ' ')
     echo "registry $e: ${r:-absent}"
@@ -262,7 +262,7 @@ for f in "$H"/demux25/*.so "$CX"/fel/*.so "$CX"/https/*.so "$CX"/eac3/*.so /var/
   [ -f "$f" ] && { d=${f%/*}; echo "${d##*/}/${f##*/}.md5=$(hash_of md5 "$f")"; }
 done
 grep -hE '^(verified|forced)=' "$D/stock.fp" 2>/dev/null
-for f in passthrough passthrough-hd try-plain-dts try-untested-sink multich rx-plays-dtshd hdmi-dts appdts.enabled dv-l5-full dv-hdr10 earc-mat truehd-native-es truehd-atmos; do
+for f in passthrough passthrough-hd try-plain-dts try-untested-sink multich rx-plays-dtshd hdmi-dts appdts.enabled dv-l5-full dv-hdr10 dv-p4-fel earc-mat truehd-native-es truehd-atmos; do
   [ -e "$D/$f" ] && echo "optin_$f=on" || echo "optin_$f=off"
 done
 echo "hdmi_dts_list=$(cat /run/dts25/hdmi-dts-core 2>/dev/null || echo absent)"

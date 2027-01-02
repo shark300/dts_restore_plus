@@ -118,6 +118,7 @@ typedef struct {
 typedef struct {
   struct { int main, el, offset[2]; bool identity; } weight[3];
   bool sum;
+  unsigned weight_denom;
   Buffer rpu, sum_rpu;
 } Meta;
 
@@ -183,6 +184,7 @@ struct FelShvc {
   int buffers;                  /* for layer 1, 0 = the decoder's own choice */
   bool webos26;                 /* the decoder of webOS 26, and of a G4 or G5 */
   bool full_area;
+  bool profile4;                /* experimental Profile 4 FEL, never silently drop EL */
   uint32_t rate[2];             /* num and denom of the frame rate, num 0 = not set */
   Meta *meta;                   /* of the access unit being read */
   Buffer sets, made_sets, scratch, key, rpu;    /* rpu: the last one for a main picture alone */
@@ -218,11 +220,11 @@ no_memory (FelShvc * s)
   return stop (s, FELSHVC_NO_MEMORY, "out of memory");
 }
 
-/* The enhancement layer may fail once the film runs: it goes on without it. */
+/* A profile 7 film may go on without its enhancement layer once it runs. */
 static bool
 can_lose_el (const FelShvc * s)
 {
-  return s->wrapped && s->opened && s->result != FELSHVC_NO_MEMORY;
+  return !s->profile4 && s->wrapped && s->opened && s->result != FELSHVC_NO_MEMORY;
 }
 
 /* ---- bits ---- */
@@ -1309,17 +1311,19 @@ to_int (double v)
   return i + (v > .5 || (v == .5 && i & 1));
 }
 
-/* The residual is (EL - 512) * slope and is added after the mapping, but the
+/* The residual is (EL - nlq_offset) * slope and is added after the mapping, but the
  * decoder's sum comes before it: divide by the slope of the mapping. */
-static void
-plan_weights (const Curve * curves, const double *slope, Meta * meta)
+static bool
+plan_weights (const Curve * curves, const double *slope, const uint32_t *nlq_offset, Meta * meta)
 {
   int c, i;
+  double centres[3];
 
+  meta->weight_denom = 6;
   for (c = 0; c < 3; c++) {
     const Curve *curve = &curves[c];
     double gain = slope[c] * 1024, main = 128, el, middle = 512;
-    int w0, w1, offset;
+    int w0, w1;
 
     meta->weight[c].identity = false;
     if (c == 0) {
@@ -1366,17 +1370,79 @@ plan_weights (const Curve * curves, const double *slope, Meta * meta)
     }
     w0 = to_int (main);
     w1 = to_int (el);
-    /* the offsets end at -256, more EL couldn't be centred */
-    if (w1 > 128 + (int) (middle / 4) - w0)
-      w1 = 128 + (int) (middle / 4) - w0;
-    offset = to_int ((middle - 4 * w0 - 4 * w1) / 2);
+    if (!nlq_offset) {
+      int offset;
+
+      /* the offsets end at -256, more EL couldn't be centred */
+      if (w1 > 128 + (int) (middle / 4) - w0)
+        w1 = 128 + (int) (middle / 4) - w0;
+      offset = to_int ((middle - 4 * w0 - 4 * w1) / 2);
+      meta->weight[c].main = w0;
+      meta->weight[c].el = w1;
+      i = (offset - (offset & 1)) / 2;
+      if (i < -128)
+        i = -128;
+      meta->weight[c].offset[0] = i;
+      meta->weight[c].offset[1] = offset - i;
+      continue;
+    }
+    if (nlq_offset[c]) {
+      int limit_w = (int) ((middle + 512 - 4 * w0) * 128 / nlq_offset[c]);
+      if (w1 > limit_w)
+        w1 = limit_w;
+    }
+    centres[c] = middle;
     meta->weight[c].main = w0;
     meta->weight[c].el = w1;
-    i = (offset - (offset & 1)) / 2;
-    if (i < -128)
-      i = -128;
-    meta->weight[c].offset[0] = i;
-    meta->weight[c].offset[1] = offset - i;
+  }
+
+  if (!nlq_offset)
+    return true;
+
+  /* HEVC delta weights are signed values in [-128, 127]. A lower common
+   * denominator represents a greater gain with the same syntax range.
+   * Keep denominator 6 where possible; only reduce precision as needed. */
+  for (unsigned denom = 6; ; denom--) {
+    bool fits = true;
+    unsigned scale = 1u << (6 - denom);
+    int limit_weight = (1 << denom) + 127;
+
+    for (c = 0; c < 3; c++) {
+      int w0 = to_int ((double) meta->weight[c].main / scale);
+      int w1 = to_int ((double) meta->weight[c].el / scale);
+      if (w0 < 0 || w1 < 0 || w0 > limit_weight || w1 > limit_weight) {
+        fits = false;
+        break;
+      }
+      int offset = to_int ((centres[c] - 4 * w0 * scale -
+              w1 * scale * (double) nlq_offset[c] / 128.0) / 2);
+      int lo = (offset - (offset & 1)) / 2;
+      if (lo < -128 || lo > 127 || offset - lo < -128 || offset - lo > 127) {
+        fits = false;
+        break;
+      }
+      /* Chroma offsets are coded relative to the weighted midpoint. */
+      if (c && (lo - 128 + (128 * w0 >> denom) < -512 ||
+              lo - 128 + (128 * w0 >> denom) > 511 ||
+              offset - lo - 128 + (128 * w1 >> denom) < -512 ||
+              offset - lo - 128 + (128 * w1 >> denom) > 511)) {
+        fits = false;
+        break;
+      }
+      meta->weight[c].offset[0] = lo;
+      meta->weight[c].offset[1] = offset - lo;
+    }
+
+    if (fits) {
+      meta->weight_denom = denom;
+      for (c = 0; c < 3; c++) {
+        meta->weight[c].main = to_int ((double) meta->weight[c].main / scale);
+        meta->weight[c].el = to_int ((double) meta->weight[c].el / scale);
+      }
+      return true;
+    }
+    if (denom == 0)
+      return false;
   }
 }
 
@@ -1519,7 +1585,7 @@ put_rpu (Buffer * b, const uint8_t * data, size_t bits, const Rpu * rpu, const M
   return !b->failed;
 }
 
-/* Read a profile 7 RPU (RBSP), find the weights and write it again as profile 8.1. */
+/* Read a FEL RPU (RBSP), find the weights and write it again without residual. */
 static FelShvcResult
 parse_rpu (FelShvc * s, const Buffer * in, Meta * meta)
 {
@@ -1529,7 +1595,7 @@ parse_rpu (FelShvc * s, const Buffer * in, Meta * meta)
   Rpu rpu = { .full_area = s->full_area };
   double slope[3] = { 0 };
   const char *no_sum = NULL;
-  uint32_t i, k, el_bits;
+  uint32_t i, k, el_bits, format, vdr_depth, nlq_offset[3] = { 0 };
   bool identity = false;
   int c;
 
@@ -1544,7 +1610,8 @@ parse_rpu (FelShvc * s, const Buffer * in, Meta * meta)
   r.size = 8 * (size - 6);
   if (get (&r, 6) != 2)
     return unsupported (s, "unknown RPU type");
-  skip (&r, 19);                /* format, profile, level */
+  format = get (&r, 11);
+  skip (&r, 8);                 /* profile, level */
   if (!get (&r, 1))
     return unsupported (s, "RPU without sequence information");
   skip (&r, 1);
@@ -1558,7 +1625,9 @@ parse_rpu (FelShvc * s, const Buffer * in, Meta * meta)
   el_bits = get_ue (&r) & 255;
   if (i != 2 || el_bits != 2)
     return unsupported (s, "RPU for another bit depth");
-  get_ue (&r);
+  vdr_depth = get_ue (&r);
+  if (s->profile4 && (format != 18 || vdr_depth != 6 || rpu.coef_bits != 23))
+    return unsupported (s, "unsupported profile 4 RPU format or precision");
   skip (&r, 1);
   if (get (&r, 3))
     return unsupported (s, "RPU with compressed metadata");
@@ -1584,8 +1653,12 @@ parse_rpu (FelShvc * s, const Buffer * in, Meta * meta)
       curve->pivot[i] = get (&r, 10) + (i ? curve->pivot[i - 1] : 0);
     curve->pivots_to = r.pos;
   }
-  if (!no_sum)
-    skip (&r, 23);              /* residual: method and its two pivots */
+  if (!no_sum) {
+    uint32_t method = get (&r, 3), first = get (&r, 10), last = get (&r, 10);
+
+    if (s->profile4 && (method != 0 || first != 0 || last != 1023))
+      return unsupported (s, "unsupported profile 4 NLQ method or pivots");
+  }
   if (get_ue (&r) || get_ue (&r))
     return unsupported (s, "RPU with partitions");
   for (c = 0; c < 3; c++)
@@ -1597,7 +1670,14 @@ parse_rpu (FelShvc * s, const Buffer * in, Meta * meta)
 
       slope[c] = get_coef (&r, false, rpu.coef_bits);
       threshold = get_coef (&r, false, rpu.coef_bits);
-      if (middle == 0 && slope[c] == 0 && threshold == 0)
+      if (s->profile4) {
+        /* Weighted prediction is linear, not the clipped inverse NLQ.
+         * Restrict the experiment to the observed zero-deadzone residual form. */
+        if (threshold != 0 || slope[c] > 1 / 1024.0 || largest > 1 ||
+            ((slope[c] == 0) != (largest == 0)))
+          return unsupported (s, "unsupported profile 4 NLQ coefficients");
+        nlq_offset[c] = middle;
+      } else if (middle == 0 && slope[c] == 0 && threshold == 0)
         no_sum = "minimal enhancement layer (MEL)";
       else if (!no_sum && (middle != 512 || threshold != 0 || slope[c] > 1 / 1024.0 ||
               largest < 511.5 * slope[c]))
@@ -1612,7 +1692,8 @@ parse_rpu (FelShvc * s, const Buffer * in, Meta * meta)
       return unsupported (s, no_sum);
     s->reason = no_sum;
   } else {
-    plan_weights (rpu.curve, slope, meta);
+    if (!plan_weights (rpu.curve, slope, s->profile4 ? nlq_offset : NULL, meta))
+      return unsupported (s, "profile 4 weights exceed decoder representation");
     meta->sum = true;
     for (c = 0; c < 3; c++)
       identity |= meta->weight[c].identity;
@@ -2508,7 +2589,7 @@ put_made_picture (FelShvc * s, Buffer * out, int layer, const Held * src, const 
   put (b, 0, 1);
   if (sum) {
     put (b, 6, 4);              /* list 1 starts with its second entry, the enhancement picture */
-    put_ue (b, 6);              /* pred_weight_table (): weights are 1/64 */
+    put_ue (b, meta->weight_denom); /* pred_weight_table () */
     put_se (b, 0);
     for (i = 0; i < 2; i++) {
       put (b, 3, 2);
@@ -2516,8 +2597,8 @@ put_made_picture (FelShvc * s, Buffer * out, int layer, const Held * src, const 
         int weight = i ? meta->weight[c].el : meta->weight[c].main;
         int offset = meta->weight[c].offset[i];
 
-        put_se (b, weight - 64);
-        put_se (b, c ? offset - 128 + (128 * weight >> 6) : offset);
+        put_se (b, weight - (1 << meta->weight_denom));
+        put_se (b, c ? offset - 128 + (128 * weight >> meta->weight_denom) : offset);
       }
     }
   }
@@ -2549,6 +2630,10 @@ make_picture (FelShvc * s, Held * e, Held * b)
   Buffer unit = { 0 }, *rpu = &b->rpu;
   bool sum = e;
 
+  if (s->profile4 && !e)
+    return unsupported (s, "profile 4 picture without enhancement layer");
+  if (s->profile4 && picture_buffer_demand (s) > FELSHVC_P4_BUFFERS)
+    return unsupported (s, "profile 4 picture buffer demand above the tested limit");
   put_aud (&unit);
   if ((e && put_made_picture (s, &unit, EL, e, e->meta) != FELSHVC_OK) ||
       put_made_picture (s, &unit, BL, b, e ? e->meta : NULL) != FELSHVC_OK) {
@@ -2607,6 +2692,8 @@ make_pictures (FelShvc * s, bool all)
     if (!e && s->fel && b->poc >= s->el_from) {
       if (!all)
         break;                  /* the layers are coded in different orders */
+      if (s->profile4)
+        return unsupported (s, "profile 4 missing enhancement picture at end of stream");
       b->waiting = false;
       clear (&b->rpu);
       continue;
@@ -3029,6 +3116,12 @@ void
 felshvc_set_webos26 (FelShvc * s, bool webos26)
 {
   s->webos26 = webos26;
+}
+
+void
+felshvc_set_profile4 (FelShvc * s, bool profile4)
+{
+  s->profile4 = profile4;
 }
 
 void

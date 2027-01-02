@@ -15,6 +15,7 @@ var W25_INIT_SCRIPT = require("./constants").W25_INIT_SCRIPT;
 var W25_KMOD_DEST = require("./constants").W25_KMOD_DEST;
 var W25_MKV_LIVE = require("./constants").W25_MKV_LIVE;
 var W25_P7_DV = require("./constants").W25_P7_DV;
+var W25_REG_TARGET = require("./constants").W25_REG_TARGET;
 
 /* setMakeupGain: write BOTH gain.conf files (DTS + TrueHD/MLP) via rootExec --
  * now the full per-codec config: the bare-float gain line PLUS the DRC
@@ -98,6 +99,25 @@ var W25_DV_HDR10_FLAG = W25_DEST + "/dv-hdr10";
 
 /* Full Dolby Vision. The marker says "on" or "off"; the boot script reads it (w25_fel_wanted). */
 var W25_DV_FEL_FLAG = W25_DEST + "/dv-fel";
+/* A separate choice; the profile 4 factory is registered only while this exists. */
+var W25_DV_P4_FEL_FLAG = W25_DEST + "/dv-p4-fel";
+
+function w25P4FelDecoderSh() {
+  return [
+    'w25_p4_fel_decoder() {',
+    '  for f in /lib/firmware/vdec.bin /usr/lib/firmware/vdec.bin; do',
+    '    if [ -r "$f" ] && [ -s "$f" ]; then grep -q vx_codec "$f"; return $?; fi',
+    '  done',
+    '  gst-inspect-1.0 --version 2>/dev/null | awk \'/^GStreamer / { split($2,v,"."); if (v[1]>1 || v[2]>24 || (v[2]==24 && v[3]>0)) found=1 } END { exit !found }\'',
+    '}'
+  ].join("\n");
+}
+
+function w25P4FelLiveSh() {
+  return 'w25_p4_fel_live() { [ -e ' + W25_FEL_LIVE +
+    ' ] && GST_REGISTRY_1_0=' + W25_REG_TARGET + ' GST_REGISTRY_UPDATE=no GST_REGISTRY_FORK=no ' +
+    'timeout 5 gst-inspect-1.0 dovip4felparse >/dev/null 2>&1; }';
+}
 
 /* The boot script's own answer to "is it wanted", so the app never decides the default. */
 function w25FelWantedSh() {
@@ -337,6 +357,29 @@ function w25DvFelSteps(on) {
   ].join("\n");
 }
 
+/* The registry's profile 4 factory is independent of the profile 7 factory, but
+ * uses the same optional plugin. Never enable Full Dolby Vision on the user's behalf. */
+function w25DvP4FelSteps(on) {
+  return ["set -u",
+    w25FelWantedSh(),
+    w25P4FelDecoderSh(),
+    w25P4FelLiveSh(),
+    on ? [
+      'if ! w25_fel_wanted || [ ! -e ' + W25_FEL_LIVE + ' ]; then echo "ERROR=Turn on Full Dolby Vision (FEL) first."; exit 0; fi',
+      'if ! w25_p4_fel_decoder; then echo "ERROR=Profile 4 FEL needs the new video decoder."; exit 0; fi',
+      'if ! grep -q dovip4felparse ' + W25_DMX_DEST + '/libgstdovifel.so 2>/dev/null; then echo "ERROR=Apply the new payload first."; exit 0; fi',
+      'mkdir -p ' + W25_DEST + ' && : > ' + W25_DV_P4_FEL_FLAG
+    ].join("\n") : 'rm -f ' + W25_DV_P4_FEL_FLAG,
+    'echo "DV_P4_FEL=$([ -f ' + W25_DV_P4_FEL_FLAG + ' ] && echo 1 || echo 0)"',
+    'if [ -e ' + W25_HOOK + ' ] && [ -e ' + W25_FEL_LIVE + ' ] && grep -q "^w25_fel_wanted()" "' + W25_INIT_SCRIPT + '" 2>/dev/null; then',
+    '  APPLY=$(W25_REFRESH_MEDIA=1 W25_NO_APPDTS=1 sh "' + W25_INIT_SCRIPT + '" </dev/null 2>/dev/null)',
+    '  printf "%s\\n" "$APPLY" | grep -e "^REFUSED=" -e "^REASON=" -e "^ERROR="',
+    'fi',
+    'echo "DV_P4_FEL_LIVE=$(w25_p4_fel_live && echo 1 || echo 0)"',
+    "exit 0"
+  ].join("\n");
+}
+
 /* Read by truehdmat when a TrueHD stream starts, so no watcher or restart is involved. */
 function w25TruehdNativeSteps(on) {
   return ["set -u",
@@ -415,6 +458,10 @@ module.exports = {
   W25_DV_FEL_FLAG: W25_DV_FEL_FLAG,
   w25FelWantedSh: w25FelWantedSh,
   w25DvFelSteps: w25DvFelSteps,
+  W25_DV_P4_FEL_FLAG: W25_DV_P4_FEL_FLAG,
+  w25P4FelDecoderSh: w25P4FelDecoderSh,
+  w25P4FelLiveSh: w25P4FelLiveSh,
+  w25DvP4FelSteps: w25DvP4FelSteps,
   W25_TRUEHD_NATIVE_FLAG: W25_TRUEHD_NATIVE_FLAG,
   w25RouteLogSteps: w25RouteLogSteps,
   w25HdReadinessSteps: w25HdReadinessSteps,

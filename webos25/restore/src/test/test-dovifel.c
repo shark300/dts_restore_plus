@@ -7,7 +7,8 @@
 
 #include <gst/gst.h>
 static gboolean full_frame;     /* the opt-in of Full-frame Dolby Vision, a file on the TV */
-#define g_file_test(path, test) (full_frame)
+static gboolean p4_optin;
+#define g_file_test(path, test) (g_str_has_suffix ((path), "/dv-p4-fel") ? p4_optin : full_frame)
 
 #include "../gstdovifel.c"
 
@@ -548,6 +549,38 @@ main (int argc, char **argv)
     return 2;
   gst_init (NULL, NULL);
   plugin_init (NULL);
+#if GST_CHECK_VERSION(1, 20, 0)
+  GstElementFactory *p4_factory = gst_element_factory_find ("dovip4felparse");
+
+  CHECK (p4_factory == NULL, "profile 4 factory is absent by default");
+  if (p4_factory)
+    gst_object_unref (p4_factory);
+  p4_optin = TRUE;
+  CHECK (dovifel_register_p4 (NULL), "profile 4 opt-in can be registered");
+  p4_factory = gst_element_factory_find ("dovip4felparse");
+  CHECK ((p4_factory != NULL) == dovifel_webos26 (), "profile 4 requires the new decoder");
+  if (p4_factory) {
+    GstElement *p4 = gst_element_factory_create (p4_factory, NULL);
+    GstPad *sink = p4 ? gst_element_get_static_pad (p4, "sink") : NULL;
+    GstCaps *p4_caps = sink ? gst_pad_get_pad_template_caps (sink) : NULL;
+    GstCaps *profile7 = gst_caps_from_string ("video/x-h265, dolby-vision=true, dolby-vision-profile=(int)7");
+    GstCaps *profile4 = gst_caps_from_string ("video/x-h265, dolby-vision=true, dolby-vision-profile=(int)4");
+
+    CHECK (gst_plugin_feature_get_rank (GST_PLUGIN_FEATURE (p4_factory)) > GST_RANK_SECONDARY &&
+        p4_caps && gst_caps_can_intersect (p4_caps, profile4) && !gst_caps_can_intersect (p4_caps, profile7),
+        "profile 4 factory only accepts profile 4 and ranks above h265parse");
+    if (p4_caps)
+      gst_caps_unref (p4_caps);
+    gst_caps_unref (profile7);
+    gst_caps_unref (profile4);
+    if (sink)
+      gst_object_unref (sink);
+    if (p4)
+      gst_object_unref (p4);
+    gst_object_unref (p4_factory);
+  }
+  p4_optin = FALSE;
+#endif
 #ifdef DECODER_NEW               /* the form follows the TV's decoder, not its webOS version */
   CHECK (dovifel_decoder_is_new () == DECODER_NEW && dovifel_webos26 () == DECODER_NEW,
       "the TV has the %s decoder", DECODER_NEW ? "new" : "old");

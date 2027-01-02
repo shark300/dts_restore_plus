@@ -46,6 +46,7 @@ var w25MultichShared = require("./w25-optin").w25MultichShared;
 var w25DvL5FullSteps = require("./w25-optin").w25DvL5FullSteps;
 var w25DvHdr10Steps = require("./w25-optin").w25DvHdr10Steps;
 var w25DvFelSteps = require("./w25-optin").w25DvFelSteps;
+var w25DvP4FelSteps = require("./w25-optin").w25DvP4FelSteps;
 var w25HdmiDtsSteps = require("./w25-optin").w25HdmiDtsSteps;
 var w25TruehdNativeSteps = require("./w25-optin").w25TruehdNativeSteps;
 var w25ThdAtmosOutput = require("./w25-optin").w25ThdAtmosOutput;
@@ -522,6 +523,32 @@ service.register("setDvFel", function (message) {
           : kv.DV_FEL_LIVE === "1" ? "Full Dolby Vision on, from the next video."
           : kv.FEL_RAN !== "1" || kv.FEL_STAGED !== "1" ? "Full Dolby Vision on. It starts after Apply."
           : "Full Dolby Vision on, not registered yet. Use Restart TV in More settings." });
+    });
+  }).catch(function (e) {
+    message.respond({ returnValue: false, errorText: e.errorText || e.message || String(e) });
+  });
+});
+
+/* setDvP4Fel: {enabled:boolean}. The modern FEL plugin's separate experimental factory. */
+service.register("setDvP4Fel", function (message) {
+  var want = !!(message.payload && message.payload.enabled);
+  detectProfile().then(function (d) {
+    if (d.profile !== PROFILE_W25) {
+      message.respond({ returnValue: false, profile: d.profile, supported: false,
+        errorText: "Profile 4 FEL needs the modern FEL plugin and the new video decoder." });
+      return;
+    }
+    return rootExec(w25DvP4FelSteps(want)).then(function (r) {
+      var kv = parseKv(r.stdout);
+      if (kv.ERROR || kv.REFUSED || kv.DV_P4_FEL !== (want ? "1" : "0")) {
+        message.respond({ returnValue: false, errorText: kv.ERROR || kv.REASON || "The setting could not be changed." });
+        return;
+      }
+      logActionResult("dv-p4-fel", d.profile, want ? "on" : "off", "live=" + (kv.DV_P4_FEL_LIVE || ""));
+      message.respond({ returnValue: true, profile: d.profile, enabled: want,
+        summary: !want && kv.DV_P4_FEL_LIVE !== "1" ? "Profile 4 FEL off, from the next video."
+          : want && kv.DV_P4_FEL_LIVE === "1" ? "Profile 4 FEL on, from the next video."
+          : "Profile 4 FEL saved, but the registry has not changed yet. Use Restart TV in More settings." });
     });
   }).catch(function (e) {
     message.respond({ returnValue: false, errorText: e.errorText || e.message || String(e) });

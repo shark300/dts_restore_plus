@@ -76,6 +76,7 @@
 
 #define FELSHVC_WIDTH 3840
 #define FELSHVC_HEIGHT 2160
+#define FELSHVC_P4_BUFFERS 8  /* tested limit for experimental profile 4 on the new decoder */
 
 typedef struct FelShvc FelShvc;
 
@@ -129,6 +130,10 @@ void felshvc_set_webos26 (FelShvc * s, bool webos26);
 /* Full-frame Dolby Vision: the active area in the metadata (level 5) becomes the full
  * frame, so that the TV darkens nothing. Before the first push. */
 void felshvc_set_full_area (FelShvc * s, bool full_area);
+
+/* Experimental profile 4, with its own NLQ parameters. Before the first push.
+ * A stream which loses its EL is refused rather than converted as base only. */
+void felshvc_set_profile4 (FelShvc * s, bool profile4);
 
 /* One access unit of a track and its time in nanoseconds, negative if unknown.
  * A single-track file is all FELSHVC_BL: the enhancement layer is in there as NAL
