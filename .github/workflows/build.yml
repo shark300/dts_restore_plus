@@ -85,7 +85,7 @@ jobs:
                 -v "$OUT:/out" debian:11-slim \
                 bash -euc 'mkdir -p /build; bash /build-truehd.sh'
               ;;
-            demux-out) bash restore/build-demux.sh "$GITHUB_WORKSPACE/.ci-gstreamer" "$OUT" ;;
+            demux-out) bash restore/build-demux.sh "$GITHUB_WORKSPACE/.ci-gstreamer" "$OUT" "$RUNNER_TEMP/gst-qemu" ;;
             ts114-out) bash restore/build-ts114.sh "$RUNNER_TEMP/ts114-src" "$OUT" ;;
             p7-114-out) bash restore/build-p7-114.sh "$RUNNER_TEMP/p7-114-src" "$OUT" ;;
             gst116-out) bash restore/build-gst116.sh ;;
@@ -99,6 +99,12 @@ jobs:
             kmod-out) bash kmod/build.sh --generation 4.4 --generation 4.4-cx --generation 5.4 --generation 6.12 ;;
             *) exit 2 ;;
           esac
+
+      - name: MP4 QEMU integration tests
+        if: matrix.output == 'demux-out'
+        run: |
+          bash webos25/restore/src/test/run-qemu-ci.sh \
+            "$RUNNER_TEMP/gst-qemu" "$RUNNER_TEMP/rebuilt/webos25/restore/demux-out"
 
       - name: Compare with committed binaries
         if: always()

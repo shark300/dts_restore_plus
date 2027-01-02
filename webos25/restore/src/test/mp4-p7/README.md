@@ -1,10 +1,19 @@
 # Dual-track Dolby Vision profile 7 in MP4
 
-Run on Linux or WSL with Python 3, `qemu-arm`, the webOS SDK for the seek
-probe, an ARM soft-float sysroot with
-glibc 2.34 or newer for the FEL plugin, and LG GStreamer 1.24 with its ARM
-`gst-launch-1.0` and core elements. Use the same prefix as for the
-[MP4 TrueHD tests](../mp4-truehd/README.md).
+The build reproducibility workflow runs all cases with the freshly rebuilt
+LG MP4 reader and the committed FEL plugin under ARM QEMU. To reproduce the
+CI test with Docker and the pinned LG GStreamer source checkout:
+
+```sh
+bash webos25/restore/build-demux.sh /path/to/gstreamer-webos-25 /tmp/demux /tmp/gst-qemu
+bash webos25/restore/src/test/run-qemu-ci.sh /tmp/gst-qemu /tmp/demux
+```
+
+Or run on Linux or WSL with Python 3, `qemu-arm`, an ARM soft-float sysroot
+with glibc 2.34 or newer for the FEL plugin, and LG GStreamer 1.24 with its
+ARM `gst-launch-1.0` and core elements. The seek probe can be compiled with a
+cross-compiler and ARM `pkg-config` (`--cc`, `--pkg-config`), or the webOS SDK
+as before. Use the same prefix as for the [MP4 TrueHD tests](../mp4-truehd/README.md).
 
 ```sh
 python3 webos25/restore/src/test/mp4-p7/run-qemu.py \
