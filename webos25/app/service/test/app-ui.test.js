@@ -587,6 +587,21 @@ test("Full Dolby Vision (FEL): offered with its prerequisites, per-model text, s
   assert.strictEqual((await render(fx("cx"))).els.cardDvP7Fel.hidden, true);
 });
 
+test("profile 4 FEL uses its own switch independently of profile 7 FEL", async function () {
+  var s = Object.assign(fx("w25-c5"), {dvP7FelAvailable: true, dvP4FelAvailable: true, dvP4FelPayload: true});
+  var page = await render(s);
+  assert.strictEqual(page.els.cardDvP4Fel.hidden, false);
+  assert.doesNotMatch(page.els.sDvP4FelDesc.textContent, /short clip/);
+  assert.strictEqual(page.els.dvP4Fel.disabled, false);
+  assert.strictEqual(page.els.sDvP4Fel.textContent, "Off");
+  await click(page, "dvP4Fel");
+  assert.deepStrictEqual(serviceCalls(page), ['setDvP4Fel {"enabled":true}']);
+  page = await render(Object.assign({}, s, {dvP4FelRequested: true}));
+  assert.strictEqual(page.els.dvP4Fel.disabled, false, "can still be turned off");
+  await click(page, "dvP4Fel");
+  assert.deepStrictEqual(serviceCalls(page), ['setDvP4Fel {"enabled":false}']);
+});
+
 test("Smoother films over HTTPS: a C1 or CX with DTS on sees it, off by default, greyed out with the reason", async function () {
   var s = Object.assign(fx("c1-03.21.05"), { hookInstalled: true, httpsFastRefusal: "" });
   var page = await render(s);

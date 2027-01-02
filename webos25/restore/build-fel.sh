@@ -97,6 +97,32 @@ grep -q "secondary + 12" /tmp/i.txt && grep -q "dolby-vision-profile: 7" /tmp/i.
 qemu-arm /tmp/tools/usr/bin/gst-inspect-1.0 dovifelparse > /tmp/i-legacy.txt || { echo "ERROR: legacy P7 alias does not register"; exit 1; }
 grep -q "marginal (64)" /tmp/i-legacy.txt && grep -q "dolby-vision-profile: 7" /tmp/i-legacy.txt || { echo "ERROR: legacy P7 rank or caps"; exit 1; }
 echo "legacy P7 factory: marginal rank, profile 7 caps"
+# Exercise the real modern binary with a stand-in for the new decoder firmware.
+mkdir -p /run/dts25 /lib/firmware
+printf vx_codec > /lib/firmware/vdec.bin
+for selection in 7 4 both; do
+  case "$selection" in
+    7) printf '7\n' > /run/dts25/fel-profiles; p7=1; p4=0 ;;
+    4) printf '4\n' > /run/dts25/fel-profiles; p7=0; p4=1 ;;
+    both) printf '4 7\n' > /run/dts25/fel-profiles; p7=1; p4=1 ;;
+  esac
+  export GST_REGISTRY=/tmp/r-$selection.bin GST_REGISTRY_UPDATE=yes
+  qemu-arm /tmp/tools/usr/bin/gst-inspect-1.0 > /tmp/scan-$selection.txt
+  export GST_REGISTRY_UPDATE=no
+  for profile in 7 4; do
+    case "$profile" in 7) factory=dovip7felparse; want=$p7 ;; 4) factory=dovip4felparse; want=$p4 ;; esac
+    have=0
+    if qemu-arm /tmp/tools/usr/bin/gst-inspect-1.0 "$factory" > "/tmp/i-$selection-$profile.txt" 2>&1; then
+      have=1
+      grep -q "dolby-vision-profile: $profile" "/tmp/i-$selection-$profile.txt"
+    fi
+    [ "$want" = "$have" ] || { echo "ERROR: $selection selects unexpected $factory ($have)"; exit 1; }
+  done
+  have=0
+  if qemu-arm /tmp/tools/usr/bin/gst-inspect-1.0 dovifelparse > "/tmp/i-$selection-legacy.txt" 2>&1; then have=1; fi
+  [ "$have" = "$p7" ] || { echo "ERROR: legacy P7 alias selection ($have)"; exit 1; }
+  echo "selection $selection: P7=$p7 P4=$p4"
+done
 echo; echo "OK"
 CONTAINER_EOF
 echo "Artifacts in $OUT"

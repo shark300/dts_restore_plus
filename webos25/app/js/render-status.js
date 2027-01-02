@@ -207,6 +207,12 @@ function renderStatus(s) {
   setSwitch("dvP7Fel", dvP7Fel.checked, !dvP7Fel.show || dvP7Fel.disabled);
   if (dvP7Fel.show) $("sDvP7FelDesc").textContent = dvP7Fel.desc;
   setSwitchState("sDvP7Fel", dvP7Fel.text, dvP7Fel.cls, dvP7Fel.note);
+  // Full Dolby Vision: the second layer of profile 4 films.
+  var dvP4Fel = V.dvP4FelView(s);
+  $("cardDvP4Fel").hidden = !dvP4Fel.show;
+  setSwitch("dvP4Fel", dvP4Fel.checked, !dvP4Fel.show || dvP4Fel.disabled);
+  if (dvP4Fel.show) $("sDvP4FelDesc").textContent = dvP4Fel.desc;
+  setSwitchState("sDvP4Fel", dvP4Fel.text, dvP4Fel.cls, dvP4Fel.note);
   // A faster decryption library for LG's player on a C1 or CX (discussion 117).
   var https = V.httpsFastView(s);
   $("cardHttpsFast").hidden = !https.show;

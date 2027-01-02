@@ -61,9 +61,11 @@ function tv(t) {
   // A registry is the list of plugin files that were there when it was scanned.
   exe(path.join(r, "usr/bin/gst-inspect-1.0"), '[ "${1:-}" != --version ] || { echo "GStreamer 1.24.0"; exit 0; }\n' +
     'if [ $# = 0 ]; then case $GST_PLUGIN_PATH_1_0 in *dts25*) ;; *) [ -z "${FAIL_STOCK:-}" ] || exit 1 ;; esac\n' +
-    '  { echo scanned; cat "' + at(LIBS) + '/libgstlibav.so"; echo; IFS=:; for d in $GST_PLUGIN_PATH_1_0; do ls "$d"/libgst*.so; done; } > "$GST_REGISTRY_1_0" 2>/dev/null; chmod 600 "$GST_REGISTRY_1_0"; exit 0; fi\n' +
+    '  { echo scanned; cat "' + at(LIBS) + '/libgstlibav.so"; echo; IFS=:; for d in $GST_PLUGIN_PATH_1_0; do ls "$d"/libgst*.so; ' +
+    'if [ -f "$d/libgstdovifel.so" ]; then profiles=$(cat "' + at("run/dts25/fel-profiles") + '" 2>/dev/null || echo 7); ' +
+    'case " $profiles " in *" 7 "*) echo factory:dovip7felparse; echo factory:dovifelparse ;; esac; case " $profiles " in *" 4 "*) echo factory:dovip4felparse ;; esac; fi; done; } > "$GST_REGISTRY_1_0" 2>/dev/null; chmod 600 "$GST_REGISTRY_1_0"; exit 0; fi\n' +
     'for e in "$@"; do :; done; [ "${MISSING:-}" != "$e" ] || exit 1\n' +
-    'case $e in dtsdec|adecswitch) grep -q "/dts25/libgst$e.so" "$GST_REGISTRY_1_0" ;; avdec_truehd) grep -q new-libgstlibav "$GST_REGISTRY_1_0" ;; esac');
+    'case $e in dtsdec|adecswitch) grep -q "/dts25/libgst$e.so" "$GST_REGISTRY_1_0" ;; avdec_truehd) grep -q new-libgstlibav "$GST_REGISTRY_1_0" ;; dovip7felparse|dovifelparse|dovip4felparse) grep -qx "factory:$e" "$GST_REGISTRY_1_0" ;; esac');
   exe(path.join(bin, "md5sum"), 'c=$(cat "$1") || exit 1; case $c in ' +
     Object.keys(MD5).map(function (k) { return "lg-" + k + ") h=" + MD5[k] + ";;"; }).join(" ") + ' *) h=$(cksum < "$1" | tr -d " ");; esac; echo "$h  $1"');
   exe(path.join(bin, "nyx-cmd"), 'case "$*" in *product_id) echo OLED77C51LA ;; *) echo 10.3.1 ;; esac');

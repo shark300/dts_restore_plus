@@ -556,6 +556,40 @@ and DTS in MKV are unaffected.
   This can still happen when normalization fails and the parser passes through the
   original RPU.
 
+### Dolby Vision profile 4 FEL (experimental)
+
+In **More settings**, turn on **Dolby Vision profile 4 (FEL)**.
+This separate switch is off by default and is offered only with the new video decoder (webOS 26,
+or the G4/G5 decoder on webOS 25). It adds a separate parser, `dovip4felparse`, for streams
+whose input caps signal profile 4. The profile 7 FEL switch is independent: either, both
+or neither parser can be registered. Turning either off leaves the other choice and
+registration intact. Both need DTS restoration and the patched video parser.
+
+This is an experiment with single-track 4K HEVC and wrapped 1080p FEL at up to 30 pictures
+per second, not general profile 4 support. It uses the existing SHVC combination path and
+the RPU's per-component NLQ offset and slope. Profile 4 with residual disabled, other
+NLQ methods, nonzero deadzones or unsupported RPU precision is refused. If an enhancement
+picture is missing, playback is refused rather than silently dropping the enhancement layer.
+Profile 4 uses the same dynamic picture-buffer demand tracking and memory-gated extra decoder
+buffer allocation as profile 7. The Dolby Vision Profiles and Levels v1.2.92 specification
+(section 4.2) limits each layer to six reference pictures for both profiles.
+
+The conversion remains approximate: the hardware's weighted prediction cannot implement
+the inverse-NLQ clipping or the exact order of Dolby's nonlinear mapping. A C4 (43.21.96)
+played a short 109-packet MP4 laboratory sample from LG Demo DolbyVision Trailer; the decoder
+reported two layers and the tester saw no colour error. That test preceded the generalized
+weights in this implementation. Offline, all 1,918 Trailer and 1,787 LG Demo DolbyVision
+Comparison RPUs were accepted by the new metadata parser. Decoded EL extrema exceed the
+NLQ clipping limits in 65 and 6 frames respectively (chroma only); this counts frames,
+not pixels or final image error. Full-length playback and seeking on a TV with this implementation
+are still unverified. No other TV or container has been validated for profile 4.
+The [ARM MP4 integration test](restore/src/test/mp4-p4/README.md) exercises
+synthetic profile 4 input through the demuxer and FEL parser, including seeking.
+
+If a file fails, turn off the profile 4 switch and send the
+[full report](#reporting-a-tv), including `/run/dts25/fel.log`. Profile 7 does not use the
+new weights or the stricter profile 4 refusal path.
+
 ## Optional features
 
 ### Show DTS tracks in apps (separate opt-in)

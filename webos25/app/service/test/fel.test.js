@@ -27,16 +27,20 @@ function bootRun(t, over) {
     LGPARSE: "/lg/parse.so", LGPSD: "/lg/psd.so", LXVDEC: path.join(dir, "libgstlxvideodec.so"),
     MYFEL: path.join(dir, "demux25/libgstdovifel.so"), FEL_DIR: path.join(dir, "fel25"),
     FEL_P7_FLAG: path.join(dir, "dts25/dv-p7-fel"), FEL_P7_LEGACY_FLAG: path.join(dir, "dts25/dv-fel"), FEL_P7_LIVE: path.join(dir, "run/fel"),
-    HDMI_DTS_FLAG: path.join(dir, "hdmi-dts"), FEL_P7_DEFAULT: "off", VERDICT: "verified", PARSER_BOUND: "1", SCAN: "ok", MISSING: ""
+    FEL_P4_FLAG: path.join(dir, "dts25/dv-p4-fel"), FEL_P4_LIVE: path.join(dir, "run/fel-p4"), FEL_PROFILES: path.join(dir, "run/fel-profiles"),
+    NEW_DECODER: over.oldDecoder ? "0" : "1", HDMI_DTS_FLAG: path.join(dir, "hdmi-dts"), FEL_P7_DEFAULT: "off", VERDICT: "verified", PARSER_BOUND: "1", SCAN: "ok", MISSING: ""
   }, over.env || {});
   write(env.EVENTS, "");
   write(env.LXVDEC, over.decoder === undefined ? "caps shvc-layer" : over.decoder);
-  if (over.payload !== false) write(env.MYFEL, "plugin");
+  if (over.payload !== false) write(env.MYFEL, over.oldPayload ? "plugin" : "plugin /run/dts25/fel-profiles");
+  if (over.p4) write(env.FEL_P4_FLAG, "");
   if (over.flag !== null) write(env.FEL_P7_FLAG, over.flag === undefined ? "on\n" : over.flag);
   if (over.legacy !== undefined) write(env.FEL_P7_LEGACY_FLAG, over.legacy);
   // Left by the previous run: whatever is not wanted now must go.
   write(path.join(env.FEL_DIR, "libgstdovifel.so"), "old");
   write(env.FEL_P7_LIVE, "");
+  write(env.FEL_P4_LIVE, "");
+  write(env.FEL_PROFILES, "4 7\n");
   var res = sh([
     "set -u",
     'event() { printf "%s\\n" "$*" >> "$EVENTS"; }',
@@ -54,10 +58,12 @@ function bootRun(t, over) {
     '  case "$SCAN:$w" in crash:with|broken:*) return 139 ;; esac',
     '  printf cache > "$REG_NEW"',
     '}',
-    'inspect() { [ "$1" != "$MISSING" ] || return 1; printf "  Filename %s\\n" "$LGPARSE"; }',
+    'inspect() { [ "$1" != "$MISSING" ] || return 1; case "$1" in dovip7felparse|dovifelparse) grep -qw 7 "$FEL_PROFILES" 2>/dev/null || return 1 ;; dovip4felparse) grep -qw 4 "$FEL_PROFILES" 2>/dev/null || return 1 ;; esac; printf "  Filename %s\\n" "$LGPARSE"; }',
+    'w25_p4_fel_decoder() { [ "$NEW_DECODER" = 1 ]; }',
     initFn("w25_p7_fel_wanted"),
     initFn("w25_p7_fel_migrate"),
     initFn("w25_fel_drop"),
+    initFn("w25_fel_select"),
     initFn("w25_fel_prepare"),
     "w25_fel_prepare",
     initFn("w25_reg_has_all").replaceAll("/usr/bin/gst-inspect-1.0", "inspect"),
@@ -72,7 +78,7 @@ function bootRun(t, over) {
     scans: events.filter(function (e) { return /^scan/.test(e); }),
     line: events.filter(function (e) { return /^log FEL o/.test(e); }),
     plugin: fs.existsSync(path.join(env.FEL_DIR, "libgstdovifel.so")),
-    live: fs.existsSync(env.FEL_P7_LIVE), p7: fs.existsSync(env.P7_DV),
+    live: fs.existsSync(env.FEL_P7_LIVE), p4Live: fs.existsSync(env.FEL_P4_LIVE), profiles: fs.existsSync(env.FEL_PROFILES) ? fs.readFileSync(env.FEL_PROFILES, "utf8").trim() : null, p7: fs.existsSync(env.P7_DV),
     choice: fs.existsSync(env.FEL_P7_FLAG) ? fs.readFileSync(env.FEL_P7_FLAG, "utf8") : null,
     legacy: fs.existsSync(env.FEL_P7_LEGACY_FLAG)
   };
@@ -87,6 +93,24 @@ test("boot script: FEL on registers the plugin, marks it live and retires idle p
   assert.ok(r.events.indexOf("refresh") >= 0);
   // An empty marker counts as on, too.
   assert.ok(bootRun(t, {flag: ""}).live);
+});
+
+test("boot script: the four combinations publish exactly their own factories and live markers", function (t) {
+  [[false, false, null], [true, false, "7"], [false, true, "4"], [true, true, "4 7"]].forEach(function (c) {
+    var r = bootRun(t, {flag: c[0] ? "on" : "off", p4: c[1]});
+    assert.equal(r.out, "APPLIED=verified");
+    assert.deepEqual([r.live, r.p4Live, r.profiles, r.plugin], [c[0], c[1], c[2], c[0] || c[1]]);
+    assert.equal(r.choice, c[0] ? "on" : "off");
+  });
+  var old = bootRun(t, {p4: true, oldDecoder: true});
+  assert.deepEqual([old.live, old.p4Live, old.profiles], [true, false, "7"]);
+  var oldPayload = bootRun(t, {flag: "off", p4: true, oldPayload: true});
+  assert.deepEqual([oldPayload.live, oldPayload.p4Live, oldPayload.profiles], [false, false, null]);
+  var p4Failure = bootRun(t, {p4: true, env: {MISSING: "dovip4felparse"}});
+  assert.deepEqual([p4Failure.live, p4Failure.p4Live, p4Failure.profiles], [true, false, "7"]);
+  assert.deepEqual(p4Failure.scans, ["scan with", "scan with"]);
+  var p4OnlyFailure = bootRun(t, {flag: "off", p4: true, env: {MISSING: "dovip4felparse"}});
+  assert.deepEqual([p4OnlyFailure.live, p4OnlyFailure.p4Live, p4OnlyFailure.profiles], [false, false, null]);
 });
 
 test("boot script: Apply migrates legacy FEL on, off and empty markers; a current choice wins", function (t) {
@@ -149,7 +173,7 @@ test("a stand-down drops the plugin once no registry names it", function (t) {
     write(path.join(dir, "fel"), "");
     sh([
       "set -u",
-      "FEL_DIR=" + dir + "/fel25 FEL_P7_LIVE=" + dir + "/fel",
+      "FEL_DIR=" + dir + "/fel25 FEL_P7_LIVE=" + dir + "/fel FEL_P4_LIVE=" + dir + "/fel-p4 FEL_PROFILES=" + dir + "/fel-profiles",
       'w25_pt_stop_soft() { :; }', 'w25_kmod_stop_soft() { :; }', 'w25_drop_binds() { :; }', 'w25_guard_stop() { :; }', 'w25_log() { :; }',
       "w25_reg_is_ours() { return " + (ours ? 0 : 1) + "; }",
       "w25_stock_registry() { return " + (rebuilt ? 0 : 1) + "; }",
@@ -288,6 +312,23 @@ test("status offers profile 7 FEL only with every prerequisite", async function 
   }
   assert.ok(service.w25StatusProbe().includes("shvc-layer"));
   assert.ok(service.DETECT_PROBE.includes("/payload/webos25-demux/libgstdovifel.so"));
+});
+
+test("status keeps the profile 4 prerequisites, choice and registration separate from profile 7", async function () {
+  var p7 = {HOOK: "1", DTSDEC: "1", P7DV: "1", FEL_P7_PAYLOAD: "1", FEL_P7_DECODER: "1", DV_P7_FEL: "1", DV_P7_FEL_LIVE: "1"};
+  var p4 = {FEL_P4_PAYLOAD: "1", FEL_P4_DECODER: "1", DV_P4_FEL: "1", DV_P4_FEL_LIVE: "1"};
+  async function status(over) {
+    var kv = Object.assign({}, p7, p4, over);
+    return call(w25, Object.keys(kv).map(function (k) { return k + "=" + kv[k]; }).join("\n"), "status");
+  }
+  var s = await status({DV_P4_FEL: "0", DV_P4_FEL_LIVE: "0"});
+  assert.deepEqual([s.dvP7FelRequested, s.dvP7FelReady, s.dvP4FelRequested, s.dvP4FelReady], [true, true, false, false]);
+  s = await status({FEL_P4_DECODER: "0", FEL_P4_PAYLOAD: "0"});
+  assert.deepEqual([s.dvP7FelAvailable, s.dvP4FelAvailable, s.dvP4FelPayload], [true, false, false]);
+  s = await status({DV_P7_FEL: "0", DV_P7_FEL_LIVE: "0"});
+  assert.deepEqual([s.dvP7FelRequested, s.dvP7FelReady, s.dvP4FelRequested, s.dvP4FelReady], [false, false, true, true]);
+  s = await status({});
+  assert.deepEqual([s.dvP4FelAvailable, s.dvP4FelPayload, s.dvP4FelRequested, s.dvP4FelReady], [true, true, true, true]);
 });
 
 /* webOS 6 (C1/G1): the same switch with a build of its own. */

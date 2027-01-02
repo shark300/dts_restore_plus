@@ -890,6 +890,14 @@ The boot-script side is `restore/init_dts25.sh`.
   at `/run/dts25/fel` for compatibility.
   This supports upgrades from older releases; reverting to an older release after Apply
   may require setting Full Dolby Vision again in that release.
+- **Dolby Vision profile 4 (FEL)** (experimental): a separate switch for the new video
+  decoder, off by default and independent of profile 7 FEL. `setDvP4Fel` writes or removes
+  `dts25/dv-p4-fel` and rescans the registry through the installed boot script. The modern
+  FEL plugin registers exactly the selected factories using `/run/dts25/fel-profiles`.
+  Separate live markers (`/run/dts25/fel` for P7 and `/run/dts25/fel-p4` for P4)
+  distinguish successful registration from the saved choices. No profile 4 factory on C1/G1;
+  the profile 7 switch and parser retain their existing behaviour. See
+  [Dolby Vision profile 4 FEL](../README.md#dolby-vision-profile-4-fel-experimental).
 - **DTS as Dolby Digital Plus 5.1** (experimental): a switch on a Realtek webOS 5 TV, shown while DTS is on and
   where the TV loads the converter. It calls `setDtsEac3`, which writes `installed/dtsc1/eac3` and
   stages the converter in `installed/cx/eac3/`. The boot script adds that folder to the registry

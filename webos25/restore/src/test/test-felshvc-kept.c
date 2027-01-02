@@ -88,7 +88,7 @@ main (int argc, char **argv)
   int form, failed = 0;
 
   for (form = 0; form < 2; form++) {
-    FelShvc *s = felshvc_new (0);
+    FelShvc *s = felshvc_new (0, DV_PROFILE_7);
     FelShvcUnit unit;
     size_t at = 0, next;
     int n = 0, i, k, idle = 0, marked = 0, wrong = 0;

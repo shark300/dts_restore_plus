@@ -241,7 +241,7 @@ expected (GArray * film, guint from, guint to, FelShvc ** shvc, gboolean end)
   FelShvcUnit unit;
 
   if (*shvc == NULL) {
-    *shvc = felshvc_new (0);
+    *shvc = felshvc_new (0, DV_PROFILE_7);
     felshvc_set_buffers (*shvc, DOVIFEL_BUFFERS);
     felshvc_set_webos26 (*shvc, dovifel_webos26 ());
     felshvc_set_rate (*shvc, 24000, 1001);
@@ -452,6 +452,18 @@ buffer_pressure (void)
       CHECK (self->pressure_limit == 8 + i, "configured capacity follows the %u extra buffers requested", i);
       conv_want_more_buffers (self, FALSE);
       CHECK (self->pressure_limit == 0, "no capacity after releasing the decoder");
+      DoviFelConv *p4 = g_object_new (dovi_fel_conv_get_type (), NULL);
+      p4->profile = DV_PROFILE_4;
+      conv_want_more_buffers (p4, TRUE);
+      conv_want_more_buffers (self, TRUE);
+      CHECK (p4->pressure_limit == 8 + i && self->pressure_limit == p4->pressure_limit,
+          "profile 4 and 7 share the decoder capacity with %u extra buffers", i);
+      conv_want_more_buffers (p4, FALSE);
+      CHECK (self->pressure_limit == 8 + i, "profile 7 keeps capacity when profile 4 stops");
+      conv_want_more_buffers (self, FALSE);
+      CHECK (p4->pressure_limit == 0 && self->pressure_limit == 0,
+          "both profiles release their decoder capacity");
+      gst_object_unref (p4);
     }
   }
   remove (DOVIFEL_LOG);
@@ -559,7 +571,42 @@ main (int argc, char **argv)
   if (argc < 3)
     return 2;
   gst_init (NULL, NULL);
-  CHECK (plugin_init (NULL), "register profile 7 factory");
+#if GST_CHECK_VERSION(1, 20, 0)
+  if (argc == 4 && !strcmp (argv[1], "--profiles")) {
+    GstElementFactory *p7_factory, *p4_factory;
+    CHECK (plugin_init (NULL), "register selected FEL profiles");
+    p7_factory = gst_element_factory_find ("dovip7felparse");
+    p4_factory = gst_element_factory_find ("dovip4felparse");
+    CHECK ((p7_factory != NULL) == !strcmp (argv[2], "1"), "profile 7 factory matches selection");
+    check_p7_alias (!strcmp (argv[2], "1"));
+    CHECK ((p4_factory != NULL) == (!strcmp (argv[3], "1") && dovifel_webos26 ()),
+        "profile 4 factory matches selection and needs the new decoder");
+    if (p7_factory)
+      gst_object_unref (p7_factory);
+    if (p4_factory) {
+      GstElement *p4 = gst_element_factory_create (p4_factory, NULL);
+      GstPad *sink = p4 ? gst_element_get_static_pad (p4, "sink") : NULL;
+      GstCaps *p4_caps = sink ? gst_pad_get_pad_template_caps (sink) : NULL;
+      GstCaps *profile7 = gst_caps_from_string ("video/x-h265, dolby-vision=true, dolby-vision-profile=(int)7");
+      GstCaps *profile4 = gst_caps_from_string ("video/x-h265, dolby-vision=true, dolby-vision-profile=(int)4");
+
+      CHECK (gst_plugin_feature_get_rank (GST_PLUGIN_FEATURE (p4_factory)) > GST_RANK_SECONDARY &&
+          p4_caps && gst_caps_can_intersect (p4_caps, profile4) && !gst_caps_can_intersect (p4_caps, profile7),
+          "profile 4 factory only accepts profile 4 and ranks above h265parse");
+      if (p4_caps)
+        gst_caps_unref (p4_caps);
+      gst_caps_unref (profile7);
+      gst_caps_unref (profile4);
+      if (sink)
+        gst_object_unref (sink);
+      if (p4)
+        gst_object_unref (p4);
+      gst_object_unref (p4_factory);
+    }
+    return failed != 0;
+  }
+#endif
+  CHECK (plugin_init (NULL), "register default profile 7 factory");
   check_p7_alias (TRUE);
 #ifdef DECODER_NEW               /* the form follows the TV's decoder, not its webOS version */
   CHECK (dovifel_decoder_is_new () == DECODER_NEW && dovifel_webos26 () == DECODER_NEW,

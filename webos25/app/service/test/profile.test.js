@@ -537,6 +537,7 @@ test("registry proof loads every factory from the bound video parser and only re
     '}',
     'inspect() {',
     '  [ "$GST_REGISTRY_1_0" = "$REG_NEW" ] && [ "$GST_REGISTRY_UPDATE" = no ] && [ "$GST_REGISTRY_FORK" = no ] || return 2',
+    '  case "$1" in dovip7felparse|dovifelparse|dovip4felparse) return 1 ;; esac',
     '  event "$1"',
     '  [ "$1" != "$MISSING" ] || return 1',
     '  filename=$LGPARSE',

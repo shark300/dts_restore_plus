@@ -321,7 +321,7 @@ function w25DisableSteps() {
     'if { ! w25_plugin_binds_present && ! w25_reg_is_ours; } || w25_stock_registry; then REG_REVERTED=1; else REG_REVERTED=0; fi',
     'echo "REG_REVERTED=$REG_REVERTED"',
     // Full Dolby Vision's copy goes once no registry names it. The choice stays.
-    'rm -f "$FEL_P7_LIVE"',
+    'rm -f "$FEL_P7_LIVE" "$FEL_P4_LIVE"',
     '[ "$REG_REVERTED" != 1 ] || w25_fel_drop',
     'if killall starfish-media-pipeline 2>>"$LOG"; then log "restarted media pipeline"; else log "note: media pipeline not running"; fi',
     // Show DTS tracks in apps: with the TV unable to decode DTS, apps must not keep

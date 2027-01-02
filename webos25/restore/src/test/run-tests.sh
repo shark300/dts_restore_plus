@@ -560,6 +560,9 @@ $CC -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefin
     -Wno-unused-function -o "$WORK/test-felshvc-area" "$HERE/test-felshvc-area.c" -lm
 "$WORK/test-felshvc-area"
 $CC -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Wno-unused-parameter \
+    -Wno-unused-function -o "$WORK/test-felshvc-p4" "$HERE/test-felshvc-p4.c" -lm
+"$WORK/test-felshvc-p4"
+$CC -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Wno-unused-parameter \
     -Wno-unused-function -o "$WORK/test-felshvc-kept" "$HERE/test-felshvc-kept.c" -lm
 "$WORK/test-felshvc-kept" "$HERE/dovifel/film.hevc"
 # The clips are pictures of moving boxes with metadata of our own, one with a full and one with a minimal enhancement layer.
@@ -574,9 +577,25 @@ if [ "$(uname -s)" = Linux ] && pkg-config --exists gstreamer-app-1.0 2>/dev/nul
     # shellcheck disable=SC2086
     $CC -std=gnu11 $FEL_CF -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function \
         -DVERSION='"test"' -DPACKAGE='"test"' -DGST_PACKAGE_NAME='"test"' -DGST_PACKAGE_ORIGIN='"test"' \
-        -DDOVIFEL_LOG="\"$WORK/fel.log\"" -DDOVIFEL_DECODER_COMMAND="\"$WORK/user_command\"" -DDOVIFEL_MEMORY_POOLS="\"$WORK/pools\"" \
+        -DDOVIFEL_PROFILES="\"$WORK/fel-profiles\"" -DDOVIFEL_LOG="\"$WORK/fel.log\"" -DDOVIFEL_DECODER_COMMAND="\"$WORK/user_command\"" -DDOVIFEL_MEMORY_POOLS="\"$WORK/pools\"" \
         -o "$WORK/test-dovifel" "$HERE/test-dovifel.c" "$HERE/../felshvc.c" \
         $(pkg-config --cflags --libs gstreamer-1.0 gstreamer-app-1.0) -ldl
+    # Separate processes: a GStreamer registry must only contain the selected factories.
+    if [ "$(pkg-config --modversion gstreamer-1.0 | cut -d. -f2)" -ge 20 ]; then
+      case "$FEL_CF" in *compat-fel-114.h*) ;; *)
+        for selection in absent 7 4 both none; do
+          case "$selection" in
+            absent) rm -f "$WORK/fel-profiles"; p7=1; p4=0 ;;
+            7) echo 7 > "$WORK/fel-profiles"; p7=1; p4=0 ;;
+            4) echo 4 > "$WORK/fel-profiles"; p7=0; p4=1 ;;
+            both) echo "4 7" > "$WORK/fel-profiles"; p7=1; p4=1 ;;
+            none) : > "$WORK/fel-profiles"; p7=0; p4=0 ;;
+          esac
+          G_DEBUG=fatal-criticals ASAN_OPTIONS=detect_leaks=0 "$WORK/test-dovifel" --profiles "$p7" "$p4"
+        done ;;
+      esac
+    fi
+    rm -f "$WORK/fel-profiles"
     G_DEBUG=fatal-criticals ASAN_OPTIONS=detect_leaks=0 "$WORK/test-dovifel" "$HERE/dovifel/film.hevc" "$HERE/dovifel/mel.hevc"
   done
   # webOS 6: the boot script leaves the number of buffers the TV's decoder adds in a file.

@@ -596,6 +596,24 @@
     }, conflict ? "Turn off " + conflict + " first." : (c1 && s.dvP7FelRefusal) || "");
   }
 
+  /** More settings: Full Dolby Vision (FEL) for profile 4. Offered with the new decoder,
+   * and while it is on so it can be turned off. Independent of profile 7 FEL. */
+  function dvP4FelView(s) {
+    var on = s.dvP4FelRequested === true;
+    var prerequisite = !s.dvP4FelAvailable ? "Needs DTS and the new video decoder."
+      : !s.dvP4FelPayload || s.hookStale || (s.payloadStaleFiles || []).indexOf("libgstdovifel.so") >= 0 ? "Apply the new payload first."
+      : "";
+    return lock({
+      show: kind(s) === "w25" && (s.dvP4FelAvailable === true || on),
+      checked: on,
+      desc: "For profile 4 FEL films. Colours are approximate.",
+      text: !on ? (s.dvP4FelReady ? "Off, still registered. Use Restart TV in More settings." : "Off")
+        : prerequisite ? "On, not used. " + prerequisite
+        : s.dvP4FelReady ? "On" : "On, not registered yet. Use Restart TV in More settings.",
+      cls: on ? (s.dvP4FelReady && !prerequisite ? "ok" : "warn") : s.dvP4FelReady ? "warn" : null
+    }, prerequisite);
+  }
+
   /** More settings: smoother films over HTTPS. A C1 or CX with DTS on sees it, also with the reason
    * it can't be used there. */
   function httpsFastView(s) {
@@ -1231,6 +1249,7 @@
     dvL5FullView: dvL5FullView,
     dvHdr10View: dvHdr10View,
     dvP7FelView: dvP7FelView,
+    dvP4FelView: dvP4FelView,
     httpsFastView: httpsFastView,
     mkvFixView: mkvFixView,
     wifiCheckView: wifiCheckView,

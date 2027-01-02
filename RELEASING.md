@@ -42,7 +42,7 @@ webos25/restore/demux-out/   libgstisomp4.so, libgstmpegtsdemux.so (MP4/TS/M2TS 
                               libgstmpegpsdemux.so (DTS in .vob; not verified on a TV yet)
                               libgstvideoparsersbad.so (HEVC Dolby Vision profile 7 RPU normalization)
 webos25/restore/fel-out/     libgstdovifel.so                    (Dolby Vision profile 7 with its full enhancement
-                              layer: experimental opt-in, off by default)
+                              layer, and a separate profile 4 factory: experimental opt-ins, off by default)
 webos25/restore/ts114-out/   libgstmpegtsdemux.so                (1.14.4 build, C2 app profile)
 webos25/restore/p7-114-out/  libgstdovip7.so, libgstmatroska.so  (1.14.4 build, C1/G1 Dolby Vision profile 7)
 webos25/restore/fel-114-out/ libgstdovifel.so                    (the same for C1/G1, GStreamer 1.16:
@@ -471,6 +471,12 @@ Play a full-frame P7 title after one with RPU letterbox offsets and confirm that
 resets the active area. Play the AVS Forum FEL test clip past 0:26 with **Full Dolby Vision
 (FEL)** off and confirm that there are no colour flashes. With it on they are right: that clip
 carries another film's metadata.
+For the modern FEL build, also test that the separate profile 4 switch is off by default, that its
+factory is registered only with the switch and the new decoder. Verify all four combinations:
+neither, P7 only, P4 only, and both; turning either off must leave the other factory registered.
+Profile 4 tests need a real FEL clip on a C4; compare profile 7 with profile 4 off and on.
+Check the shared picture-buffer demand log and extra buffer allocation/release for P4 too.
+
 If `libgstdovifel.so` changed, turn on **Full Dolby Vision (FEL)** and play a P7 FEL MKV in LG's
 Media Player: `/run/dts25/fel.log` must say `FEL from`. Skip at least 15 times and watch a few
 seconds after each: green or white lines mean that the decoder's first picture buffer was lost
