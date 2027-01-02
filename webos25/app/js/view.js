@@ -570,30 +570,48 @@
     };
   }
 
-  /** More settings: Full Dolby Vision (FEL). Offered where the service found every prerequisite,
-   * and while it is on so it can be turned off. Play Dolby Vision MKVs as HDR10 rules it out.
-   * A C1 with DTS on also sees why it isn't offered there. */
-  function dvFelView(s) {
+  /** More settings: Full Dolby Vision (FEL) for profile 7. Offered where the service found
+   * every prerequisite, and while it is on so it can be turned off. Play Dolby Vision MKVs as
+   * HDR10 rules it out. A C1 with DTS on also sees why it isn't offered there. */
+  function dvP7FelView(s) {
     var c1 = kind(s) === "c1";
-    var on = s.dvFelRequested === true;
-    var ready = s.dvFelReady === true;
+    var on = s.dvP7FelRequested === true;
+    var ready = s.dvP7FelReady === true;
     // A plugin that was never staged is "missing", which payloadStaleFiles does not list.
     var apply = (s.payloadStaleFiles || []).indexOf("libgstdovifel.so") >= 0 ||
       (!ready && !!(s.payloadStale || s.hookStale));
     var conflict = s.dvHdr10Requested ? "Play Dolby Vision MKVs as HDR10" : "";
     return lock({
-      show: c1 ? !!s.hookInstalled || on : kind(s) === "w25" && (s.dvFelAvailable === true || on),
+      show: c1 ? !!s.hookInstalled || on : kind(s) === "w25" && (s.dvP7FelAvailable === true || on),
       checked: on,
       desc: "For profile 7 films. Adds the detail and brightness of the second layer. " +
         (c1 ? "Two C1s have played part of a film, no whole film yet." : /^OLED\d+C5/.test(s.model || "") ? "Works on a C5."
           : /^OLED\d+(C[24]|G[234])/.test(s.model || "") ? "Works on a C2, C4, G2, G3 and G4." : "Not tested on this TV yet."),
       text: !on ? "Off"
         : apply ? "On. It starts after Apply"
-        : c1 && s.dvFelRefusal ? "On, not used. " + s.dvFelRefusal
+        : c1 && s.dvP7FelRefusal ? "On, not used. " + s.dvP7FelRefusal
         : !ready ? "On, not registered yet. Use Restart TV in More settings."
         : conflict ? "On, not used while " + conflict + " is on" : "On",
       cls: on ? (ready && !apply && !conflict ? "ok" : "warn") : null
-    }, conflict ? "Turn off " + conflict + " first." : (c1 && s.dvFelRefusal) || "");
+    }, conflict ? "Turn off " + conflict + " first." : (c1 && s.dvP7FelRefusal) || "");
+  }
+
+  /** More settings: Full Dolby Vision (FEL) for profile 4. Offered with the new decoder,
+   * and while it is on so it can be turned off. Independent of profile 7 FEL. */
+  function dvP4FelView(s) {
+    var on = s.dvP4FelRequested === true;
+    var prerequisite = !s.dvP4FelAvailable ? "Needs DTS and the new video decoder."
+      : !s.dvP4FelPayload || s.hookStale || (s.payloadStaleFiles || []).indexOf("libgstdovifel.so") >= 0 ? "Apply the new payload first."
+      : "";
+    return lock({
+      show: kind(s) === "w25" && (s.dvP4FelAvailable === true || on),
+      checked: on,
+      desc: "For profile 4 FEL films. Colours are approximate.",
+      text: !on ? (s.dvP4FelReady ? "Off, still registered. Use Restart TV in More settings." : "Off")
+        : prerequisite ? "On, not used. " + prerequisite
+        : s.dvP4FelReady ? "On" : "On, not registered yet. Use Restart TV in More settings.",
+      cls: on ? (s.dvP4FelReady && !prerequisite ? "ok" : "warn") : s.dvP4FelReady ? "warn" : null
+    }, prerequisite);
   }
 
   /** More settings: smoother films over HTTPS. A C1 or CX with DTS on sees it, also with the reason
@@ -1230,7 +1248,8 @@
     volumeView: volumeView,
     dvL5FullView: dvL5FullView,
     dvHdr10View: dvHdr10View,
-    dvFelView: dvFelView,
+    dvP7FelView: dvP7FelView,
+    dvP4FelView: dvP4FelView,
     httpsFastView: httpsFastView,
     mkvFixView: mkvFixView,
     wifiCheckView: wifiCheckView,

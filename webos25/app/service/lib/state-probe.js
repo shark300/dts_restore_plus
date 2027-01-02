@@ -12,7 +12,7 @@ var PAYLOAD_44 = require("./constants").PAYLOAD_44;
 var READ_SOUND_OUTPUT = require("./constants").READ_SOUND_OUTPUT;
 var W25_CFG_LIVE = require("./constants").W25_CFG_LIVE;
 var W25_DEST = require("./constants").W25_DEST;
-var W25_FEL_LIVE = require("./constants").W25_FEL_LIVE;
+var W25_FEL_P7_LIVE = require("./constants").W25_FEL_P7_LIVE;
 var PAYLOAD_W25_DMX = require("./constants").PAYLOAD_W25_DMX;
 var W25_DMX_DEST = require("./constants").W25_DMX_DEST;
 var W25_GC_LIVE = require("./constants").W25_GC_LIVE;
@@ -40,7 +40,7 @@ var CX_DIRS_NOW = require("./cx-constants").CX_DIRS_NOW;
 var CX_GST = require("./cx-constants").CX_GST;
 var CX_HOOK = require("./cx-constants").CX_HOOK;
 var GSTCOOL = require("./cx-constants").GSTCOOL;
-var c1DvFelProbe = require("./cx-shell").c1DvFelProbe;
+var c1DvP7FelProbe = require("./cx-shell").c1DvP7FelProbe;
 var c1FelPrereq = require("./cx-shell").c1FelPrereq;
 var c1HttpsProbe = require("./cx-shell").c1HttpsProbe;
 var c1HttpsPrereq = require("./cx-shell").c1HttpsPrereq;
@@ -65,7 +65,10 @@ var W25_RX_NO_DTS_FLAG = require("./w25-optin").W25_RX_NO_DTS_FLAG;
 var W25_SINK_TRY_FLAG = require("./w25-optin").W25_SINK_TRY_FLAG;
 var W25_PLAIN_TRY_FLAG = require("./w25-optin").W25_PLAIN_TRY_FLAG;
 var w25HdReadinessSteps = require("./w25-optin").w25HdReadinessSteps;
-var w25FelWantedSh = require("./w25-optin").w25FelWantedSh;
+var w25P7FelWantedSh = require("./w25-optin").w25P7FelWantedSh;
+var W25_DV_P4_FEL_FLAG = require("./w25-optin").W25_DV_P4_FEL_FLAG;
+var w25P4FelDecoderSh = require("./w25-optin").w25P4FelDecoderSh;
+var w25P4FelLiveSh = require("./w25-optin").w25P4FelLiveSh;
 var w25EdidStockSh = require("./w25-optin").w25EdidStockSh;
 var w25HdmiDtsState = require("./w25-optin").w25HdmiDtsState;
 
@@ -114,13 +117,20 @@ function w25StatusProbe() {
     'echo "EDID_STOCK=$(w25_edid_stock)"',
     'echo "DV_L5_FULL=$([ -f ' + W25_DV_L5_FULL_FLAG + ' ] && echo 1 || echo 0)"',
     'echo "DV_HDR10=$([ -f ' + W25_DV_HDR10_FLAG + ' ] && echo 1 || echo 0)"',
-    // Full Dolby Vision: the choice, whether it is live, and its two prerequisites of its own.
-    w25FelWantedSh(),
-    'echo "DV_FEL=$(w25_fel_wanted && echo 1 || echo 0)"',
-    'echo "DV_FEL_LIVE=$([ -e ' + W25_FEL_LIVE + ' ] && echo 1 || echo 0)"',
+    // Profile 7 FEL: the choice, whether it is live, and its two prerequisites.
+    w25P7FelWantedSh(),
+    'echo "DV_P7_FEL=$(w25_p7_fel_wanted && echo 1 || echo 0)"',
+    'echo "DV_P7_FEL_LIVE=$([ -e ' + W25_FEL_P7_LIVE + ' ] && echo 1 || echo 0)"',
     APPBASE_PRELUDE,
-    'echo "FEL_PAYLOAD=$({ [ -s ' + W25_DMX_DEST + '/libgstdovifel.so ] || [ -s "' + PAYLOAD_W25_DMX + '/libgstdovifel.so" ]; } && echo 1 || echo 0)"',
-    'echo "FEL_DECODER=$(grep -q shvc-layer /usr/lib/gstreamer-1.0/libgstlxvideodec.so 2>/dev/null && echo 1 || echo 0)"',
+    'echo "FEL_P7_PAYLOAD=$({ [ -s ' + W25_DMX_DEST + '/libgstdovifel.so ] || [ -s "' + PAYLOAD_W25_DMX + '/libgstdovifel.so" ]; } && echo 1 || echo 0)"',
+    'echo "FEL_P7_DECODER=$(grep -q shvc-layer /usr/lib/gstreamer-1.0/libgstlxvideodec.so 2>/dev/null && echo 1 || echo 0)"',
+    // Profile 4 FEL uses that same plugin and needs the new decoder and its own factory.
+    w25P4FelDecoderSh(),
+    w25P4FelLiveSh(),
+    'echo "DV_P4_FEL=$([ -f ' + W25_DV_P4_FEL_FLAG + ' ] && echo 1 || echo 0)"',
+    'echo "DV_P4_FEL_LIVE=$(w25_p4_fel_live && echo 1 || echo 0)"',
+    'echo "FEL_P4_DECODER=$(w25_p4_fel_decoder && echo 1 || echo 0)"',
+    'echo "FEL_P4_PAYLOAD=$(grep -q /run/dts25/fel-profiles ' + W25_DMX_DEST + '/libgstdovifel.so 2>/dev/null && echo 1 || echo 0)"',
     'echo "TRUEHD_NATIVE=$([ -f ' + W25_TRUEHD_NATIVE_FLAG + ' ] && echo 1 || echo 0)"',
     'echo "THD_ATMOS=$([ -f ' + W25_THD_ATMOS_FLAG + ' ] && echo 1 || echo 0)"',
     'echo "THD_ATMOS_KNOWN=$(' + w25ThdAtmosKnownSh() + ' && echo 1 || echo 0)"',
@@ -179,10 +189,10 @@ function cxStatusProbe(cx) {
       cxEac3Prereq(),
       'echo "EAC3_OK=$EAC3_OK"'
     ].join("\n") : ":",
-    // Full Dolby Vision on a C1: the choice, whether it is live, and why it can't be turned on.
-    c1DvFelProbe(),
+    // Profile 7 FEL on a C1: the choice, whether it is live, and why it can't be turned on.
+    c1DvP7FelProbe(),
     c1FelPrereq(),
-    'echo "FEL_NO=$FEL_NO"',
+    'echo "FEL_P7_NO=$FEL_P7_NO"',
     c1HttpsProbe(),
     c1HttpsPrereq(cx),
     'echo "HTTPS_NO=$HTTPS_NO"',

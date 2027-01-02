@@ -270,7 +270,7 @@ test("an app update with a new MKV reader asks for Apply, which puts it in use",
   assert.equal(fel.read(INST + "/cx/fel/" + FEL), "C1 new " + FEL);
   assert.equal(fel.payload(C1), null);
   fel.write(APP + "/payload/c1/" + FEL, "C1 newer " + FEL);
-  fs.rmSync(fel.p(INST + "/dtsc1/dv-fel"));
+  fs.rmSync(fel.p(INST + "/dtsc1/dv-p7-fel"));
   assert.equal(fel.payload(C1), null, "nothing to say while the switch is off");
   // The LM21U chip's own dtsdec, over the C1's that an older version staged.
   var b1 = tv(t), LM21U = "HE_DTV_W21U_AFADATAA";
@@ -341,7 +341,11 @@ test("Apply moves every setting out of the old folders, then deletes those, not 
   var s = old(t);
   assert.match(s.press(service.cxEnable(true)), /^OK$/m);
   assert.ok(s.on());
-  MARKERS.forEach(function (f) { assert.notEqual(s.read(INST + "/" + f), null, f); });
+  MARKERS.forEach(function (f) {
+    var migrated = f === "dtsc1/dv-fel" ? "dtsc1/dv-p7-fel" : f;
+    assert.notEqual(s.read(INST + "/" + migrated), null, migrated);
+  });
+  assert.equal(s.has(INST + "/dtsc1/dv-fel"), false);
   assert.equal(s.read(INST + "/dts25/4.4/ddp-test"), "2\n", "with what it held");
   assert.equal(s.read(INST + "/dts25/4.4/libgstdtsdec.so"), "new libgstdtsdec.so");
   assert.match(s.read(INST + "/log/hd-4.4.log"), /^a line from before$/m);
@@ -463,7 +467,7 @@ test("Apply and Turn off move the DTS:X hook into the app's folder, and Remove t
 
 test("no step is too long for a Luna message", function () {
   [service.cxEnable(true, true), service.cxDisable(), service.cxUninstall(), service.c1TrueHdSteps(true, false), service.c1TrueHdSteps(true, true),
-    service.c1DvFelSteps(true), service.c1HttpsSteps(true), service.c1PassthroughSteps(true), service.hd44Steps(true, true, false), service.hd44HbrSteps(true, false),
+    service.c1DvP7FelSteps(true), service.c1HttpsSteps(true), service.c1PassthroughSteps(true), service.hd44Steps(true, true, false), service.hd44HbrSteps(true, false),
     service.c2Enable(true), service.c2Disable(true)].forEach(function (s, i) {
     assert.ok(JSON.stringify({command: s}).length < 120 * 1024, i + ": " + JSON.stringify({command: s}).length);
   });

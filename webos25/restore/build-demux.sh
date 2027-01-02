@@ -15,12 +15,14 @@
 #   32-bit ARM EABI5 soft-float (arm-linux-gnueabi), e_flags 0x05000200,
 #   ld-linux.so.3, glibc <= 2.35 (built on debian:11-slim). GStreamer 1.24.
 #
-# Usage: ./build-demux.sh <path-to-webos25-monorepo> <out-dir>
+# Usage: ./build-demux.sh <path-to-webos25-monorepo> <out-dir> [qemu-runtime-dir]
+# The optional runtime directory exports LG GStreamer for ARM integration tests.
 # Requires: docker (or podman aliased to docker), rsync.
 set -euo pipefail
 
 MONOREPO=${1:-/Users/josippapez/dts_restore_work/scratch/gstreamer-webos-25}
 OUT=${2:-$(pwd)/demux-out}
+QEMU_RUNTIME=${3:-}
 CTX=$(mktemp -d)
 SNAPSHOT=20250601T000000Z   # last debian snapshot with armel in bullseye/main
 
@@ -384,6 +386,10 @@ for so in "$OUT"/libgstisomp4.so "$OUT"/libgstmpegtsdemux.so "$OUT"/libgstmatros
     echo -n "DTS audio strings: "; strings "$so" | grep -c 'DTS audio'
   fi
 done
+# The CI test uses the same LG core and plugins, without adding anything to /out.
+if [ -d /qemu-runtime ]; then
+  cp -a "$PREFIX/." /qemu-runtime/
+fi
 echo "BUILD OK"
 EOF
 chmod +x "$CTX/build-inside.sh"
@@ -411,5 +417,10 @@ RUN chmod +x /build-inside.sh
 EOF
 
 docker build --build-arg SNAPSHOT=$SNAPSHOT -t demux-armel "$CTX"
-docker run --rm -v "$CTX/src":/src:ro -v "$OUT":/out demux-armel /build-inside.sh
+runtime_mount=()
+if [ -n "$QEMU_RUNTIME" ]; then
+  mkdir -p "$QEMU_RUNTIME"
+  runtime_mount=(-v "$(realpath "$QEMU_RUNTIME")":/qemu-runtime)
+fi
+docker run --rm -v "$CTX/src":/src:ro -v "$OUT":/out "${runtime_mount[@]}" demux-armel /build-inside.sh
 echo "Artifacts in $OUT"

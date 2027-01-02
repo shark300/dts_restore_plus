@@ -139,7 +139,8 @@ var W25_MKV_LIVE    = "/usr/lib/gstreamer-1.0/libgstmatroska.so";
 // The boot script writes this once our P7 parser is bound; without it P7 plays as HDR10.
 var W25_P7_DV       = "/run/dts25/p7-dv";
 // And this once the Full Dolby Vision plugin is in the registry.
-var W25_FEL_LIVE    = "/run/dts25/fel";
+var W25_FEL_P7_LIVE    = "/run/dts25/fel";
+var W25_FEL_P4_LIVE = "/run/dts25/fel-p4";
 /* awk programs that generate the two overrides (same logic as install.sh;
  * written to the TV via base64 heredoc + run with `awk -f` to avoid any
  * shell quoting hazard). Author constants only -- nothing caller-supplied. */
@@ -238,7 +239,8 @@ module.exports = {
   W25_TSD_LIVE: W25_TSD_LIVE,
   W25_MKV_LIVE: W25_MKV_LIVE,
   W25_P7_DV: W25_P7_DV,
-  W25_FEL_LIVE: W25_FEL_LIVE,
+  W25_FEL_P7_LIVE: W25_FEL_P7_LIVE,
+  W25_FEL_P4_LIVE: W25_FEL_P4_LIVE,
   W25_CAP_AWK: W25_CAP_AWK,
   W25_GC_AWK: W25_GC_AWK,
   SERVICE_DIR: SERVICE_DIR

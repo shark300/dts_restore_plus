@@ -183,9 +183,13 @@ function status(message) {
         base.multichToReceiver = base.multichRequested && (w25MultichOutput(kv.PT_OUT) || w25MultichShared(kv.PT_OUT));
         base.dvL5FullRequested = kv.DV_L5_FULL === "1";
         base.dvHdr10Requested = kv.DV_HDR10 === "1";
-        base.dvFelRequested = kv.DV_FEL === "1";
-        base.dvFelReady = kv.DV_FEL_LIVE === "1";
-        base.dvFelAvailable = base.dtsActive && base.p7DolbyVision && kv.FEL_PAYLOAD === "1" && kv.FEL_DECODER === "1";
+        base.dvP7FelRequested = base.dvFelRequested = kv.DV_P7_FEL === "1";
+        base.dvP7FelReady = base.dvFelReady = kv.DV_P7_FEL_LIVE === "1";
+        base.dvP7FelAvailable = base.dvFelAvailable = base.dtsActive && base.p7DolbyVision && kv.FEL_P7_PAYLOAD === "1" && kv.FEL_P7_DECODER === "1";
+        base.dvP4FelRequested = kv.DV_P4_FEL === "1";
+        base.dvP4FelReady = kv.DV_P4_FEL_LIVE === "1";
+        base.dvP4FelAvailable = base.dtsActive && base.p7DolbyVision && kv.FEL_P7_PAYLOAD === "1" && kv.FEL_P7_DECODER === "1" && kv.FEL_P4_DECODER === "1";
+        base.dvP4FelPayload = kv.FEL_P4_PAYLOAD === "1";
         base.truehdNativeRequested = kv.TRUEHD_NATIVE === "1";
         base.truehdAtmosRequested = kv.THD_ATMOS === "1";
         base.truehdAtmosAvailable = kv.THD_ATMOS_KNOWN === "1";
@@ -249,10 +253,10 @@ function status(message) {
         base.dtsEac3Requested = kv.EAC3_FLAG === "1";
         base.dtsEac3Ready = kv.EAC3_REG === "1";
         if (profile === PROFILE_C1) {
-          base.dvFelRequested = kv.DV_FEL === "1";
-          base.dvFelReady = kv.DV_FEL_LIVE === "1";
-          base.dvFelRefusal = !hook ? "Turn on DTS first." : kv.FEL_NO || "";
-          base.dvFelAvailable = !base.dvFelRefusal;
+          base.dvP7FelRequested = base.dvFelRequested = kv.DV_P7_FEL === "1";
+          base.dvP7FelReady = base.dvFelReady = kv.DV_P7_FEL_LIVE === "1";
+          base.dvP7FelRefusal = base.dvFelRefusal = !hook ? "Turn on DTS first." : kv.FEL_P7_NO || "";
+          base.dvP7FelAvailable = base.dvFelAvailable = !base.dvP7FelRefusal;
           base.hdmiDtsInput = parseInt(kv.HDMI_INPUT, 10) || 0;
           base.hdmiDtsRequested = base.hdmiDtsInput > 0;
           base.hdmiDtsReady = base.hdmiDtsRequested && kv.HDMI_SET === kv.HDMI_INPUT;

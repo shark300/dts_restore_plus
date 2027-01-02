@@ -26,16 +26,21 @@ function bootRun(t, over) {
     REG_NEW: path.join(dir, "candidate"), REG_LIVE: path.join(dir, "bound"), P7_DV: path.join(dir, "run/p7-dv"),
     LGPARSE: "/lg/parse.so", LGPSD: "/lg/psd.so", LXVDEC: path.join(dir, "libgstlxvideodec.so"),
     MYFEL: path.join(dir, "demux25/libgstdovifel.so"), FEL_DIR: path.join(dir, "fel25"),
-    FEL_FLAG: path.join(dir, "dts25/dv-fel"), FEL_LIVE: path.join(dir, "run/fel"),
-    HDMI_DTS_FLAG: path.join(dir, "hdmi-dts"), FEL_DEFAULT: "off", VERDICT: "verified", PARSER_BOUND: "1", SCAN: "ok", MISSING: ""
+    FEL_P7_FLAG: path.join(dir, "dts25/dv-p7-fel"), FEL_P7_LEGACY_FLAG: path.join(dir, "dts25/dv-fel"), FEL_P7_LIVE: path.join(dir, "run/fel"),
+    FEL_P4_FLAG: path.join(dir, "dts25/dv-p4-fel"), FEL_P4_LIVE: path.join(dir, "run/fel-p4"), FEL_PROFILES: path.join(dir, "run/fel-profiles"),
+    NEW_DECODER: over.oldDecoder ? "0" : "1", HDMI_DTS_FLAG: path.join(dir, "hdmi-dts"), FEL_P7_DEFAULT: "off", VERDICT: "verified", PARSER_BOUND: "1", SCAN: "ok", MISSING: ""
   }, over.env || {});
   write(env.EVENTS, "");
   write(env.LXVDEC, over.decoder === undefined ? "caps shvc-layer" : over.decoder);
-  if (over.payload !== false) write(env.MYFEL, "plugin");
-  if (over.flag !== null) write(env.FEL_FLAG, over.flag === undefined ? "on\n" : over.flag);
+  if (over.payload !== false) write(env.MYFEL, over.oldPayload ? "plugin" : "plugin /run/dts25/fel-profiles");
+  if (over.p4) write(env.FEL_P4_FLAG, "");
+  if (over.flag !== null) write(env.FEL_P7_FLAG, over.flag === undefined ? "on\n" : over.flag);
+  if (over.legacy !== undefined) write(env.FEL_P7_LEGACY_FLAG, over.legacy);
   // Left by the previous run: whatever is not wanted now must go.
   write(path.join(env.FEL_DIR, "libgstdovifel.so"), "old");
-  write(env.FEL_LIVE, "");
+  write(env.FEL_P7_LIVE, "");
+  write(env.FEL_P4_LIVE, "");
+  write(env.FEL_PROFILES, "4 7\n");
   var res = sh([
     "set -u",
     'event() { printf "%s\\n" "$*" >> "$EVENTS"; }',
@@ -53,9 +58,12 @@ function bootRun(t, over) {
     '  case "$SCAN:$w" in crash:with|broken:*) return 139 ;; esac',
     '  printf cache > "$REG_NEW"',
     '}',
-    'inspect() { [ "$1" != "$MISSING" ] || return 1; printf "  Filename %s\\n" "$LGPARSE"; }',
-    initFn("w25_fel_wanted"),
+    'inspect() { [ "$1" != "$MISSING" ] || return 1; case "$1" in dovip7felparse|dovifelparse) grep -qw 7 "$FEL_PROFILES" 2>/dev/null || return 1 ;; dovip4felparse) grep -qw 4 "$FEL_PROFILES" 2>/dev/null || return 1 ;; esac; printf "  Filename %s\\n" "$LGPARSE"; }',
+    'w25_p4_fel_decoder() { [ "$NEW_DECODER" = 1 ]; }',
+    initFn("w25_p7_fel_wanted"),
+    initFn("w25_p7_fel_migrate"),
     initFn("w25_fel_drop"),
+    initFn("w25_fel_select"),
     initFn("w25_fel_prepare"),
     "w25_fel_prepare",
     initFn("w25_reg_has_all").replaceAll("/usr/bin/gst-inspect-1.0", "inspect"),
@@ -70,7 +78,9 @@ function bootRun(t, over) {
     scans: events.filter(function (e) { return /^scan/.test(e); }),
     line: events.filter(function (e) { return /^log FEL o/.test(e); }),
     plugin: fs.existsSync(path.join(env.FEL_DIR, "libgstdovifel.so")),
-    live: fs.existsSync(env.FEL_LIVE), p7: fs.existsSync(env.P7_DV)
+    live: fs.existsSync(env.FEL_P7_LIVE), p4Live: fs.existsSync(env.FEL_P4_LIVE), profiles: fs.existsSync(env.FEL_PROFILES) ? fs.readFileSync(env.FEL_PROFILES, "utf8").trim() : null, p7: fs.existsSync(env.P7_DV),
+    choice: fs.existsSync(env.FEL_P7_FLAG) ? fs.readFileSync(env.FEL_P7_FLAG, "utf8") : null,
+    legacy: fs.existsSync(env.FEL_P7_LEGACY_FLAG)
   };
 }
 
@@ -83,6 +93,44 @@ test("boot script: FEL on registers the plugin, marks it live and retires idle p
   assert.ok(r.events.indexOf("refresh") >= 0);
   // An empty marker counts as on, too.
   assert.ok(bootRun(t, {flag: ""}).live);
+});
+
+test("boot script: the four combinations publish exactly their own factories and live markers", function (t) {
+  [[false, false, null], [true, false, "7"], [false, true, "4"], [true, true, "4 7"]].forEach(function (c) {
+    var r = bootRun(t, {flag: c[0] ? "on" : "off", p4: c[1]});
+    assert.equal(r.out, "APPLIED=verified");
+    assert.deepEqual([r.live, r.p4Live, r.profiles, r.plugin], [c[0], c[1], c[2], c[0] || c[1]]);
+    assert.equal(r.choice, c[0] ? "on" : "off");
+  });
+  var old = bootRun(t, {p4: true, oldDecoder: true});
+  assert.deepEqual([old.live, old.p4Live, old.profiles], [true, false, "7"]);
+  var oldPayload = bootRun(t, {flag: "off", p4: true, oldPayload: true});
+  assert.deepEqual([oldPayload.live, oldPayload.p4Live, oldPayload.profiles], [false, false, null]);
+  var p4Failure = bootRun(t, {p4: true, env: {MISSING: "dovip4felparse"}});
+  assert.deepEqual([p4Failure.live, p4Failure.p4Live, p4Failure.profiles], [true, false, "7"]);
+  assert.deepEqual(p4Failure.scans, ["scan with", "scan with"]);
+  var p4OnlyFailure = bootRun(t, {flag: "off", p4: true, env: {MISSING: "dovip4felparse"}});
+  assert.deepEqual([p4OnlyFailure.live, p4OnlyFailure.p4Live, p4OnlyFailure.profiles], [false, false, null]);
+});
+
+test("boot script: Apply migrates legacy FEL on, off and empty markers; a current choice wins", function (t) {
+  ["on\n", "off\n", ""].forEach(function (legacy) {
+    var r = bootRun(t, {flag: null, legacy: legacy});
+    assert.equal(r.out, "APPLIED=verified");
+    assert.equal(r.choice, legacy);
+    assert.equal(r.legacy, false);
+    assert.equal(r.live, legacy !== "off\n");
+  });
+  var both = bootRun(t, {flag: "off\n", legacy: "on\n"});
+  assert.equal(both.choice, "off\n");
+  assert.equal(both.live, false);
+  assert.equal(both.legacy, false);
+  var absent = bootRun(t, {flag: null});
+  assert.equal(absent.choice, null, "no explicit choice is created on a fresh install");
+  var refused = bootRun(t, {flag: null, legacy: "on\n", env: {SCAN: "broken"}});
+  assert.match(refused.out, /^REFUSED=pipeline/);
+  assert.equal(refused.choice, null);
+  assert.equal(refused.legacy, true, "an unsuccessful Apply does not remove the old choice");
 });
 
 test("boot script: FEL off, and on without a prerequisite, leaves no plugin behind", function (t) {
@@ -103,7 +151,7 @@ test("boot script: FEL off, and on without a prerequisite, leaves no plugin behi
 });
 
 test("boot script: a plugin that breaks the scan or doesn't register is dropped, DTS and profile 7 stay", function (t) {
-  [{env: {SCAN: "crash"}}, {env: {MISSING: "dovifelparse"}}].forEach(function (c) {
+  [{env: {SCAN: "crash"}}, {env: {MISSING: "dovip7felparse"}}].forEach(function (c) {
     var r = bootRun(t, c);
     assert.equal(r.out, "APPLIED=verified", JSON.stringify(c));
     assert.deepEqual(r.scans, ["scan with", "scan without"]);
@@ -125,7 +173,7 @@ test("a stand-down drops the plugin once no registry names it", function (t) {
     write(path.join(dir, "fel"), "");
     sh([
       "set -u",
-      "FEL_DIR=" + dir + "/fel25 FEL_LIVE=" + dir + "/fel",
+      "FEL_DIR=" + dir + "/fel25 FEL_P7_LIVE=" + dir + "/fel FEL_P4_LIVE=" + dir + "/fel-p4 FEL_PROFILES=" + dir + "/fel-profiles",
       'w25_pt_stop_soft() { :; }', 'w25_kmod_stop_soft() { :; }', 'w25_drop_binds() { :; }', 'w25_guard_stop() { :; }', 'w25_log() { :; }',
       "w25_reg_is_ours() { return " + (ours ? 0 : 1) + "; }",
       "w25_stock_registry() { return " + (rebuilt ? 0 : 1) + "; }",
@@ -142,9 +190,9 @@ test("a stand-down drops the plugin once no registry names it", function (t) {
 
 test("Disable, Remove, self-heal and uninstall.sh drop the folder and the live file", function () {
   [service.w25Disable(), service.w25Uninstall()].forEach(function (s) {
-    assert.ok(s.includes('rm -f "$FEL_LIVE"'));
+    assert.ok(s.includes('rm -f "$FEL_P7_LIVE"'));
     assert.ok(s.indexOf('[ "$REG_REVERTED" != 1 ] || w25_fel_drop') > s.indexOf('echo "REG_REVERTED='));
-    assert.doesNotMatch(s, /rm -f "?\$W25_HOME\/dts25\/dv-fel/, "Turn off keeps the choice");
+    assert.doesNotMatch(s, /rm -f "?\$W25_HOME\/dts25\/dv-(?:p7-)?fel/, "Turn off keeps the choice");
   });
   assert.ok(initFn("w25_self_heal").includes("$W25_HOME/fel25"));
   var uninstall = fs.readFileSync(path.join(ROOT, "webos25/restore/uninstall.sh"), "utf8");
@@ -176,7 +224,7 @@ test("the switch writes its choice and runs the installed script only while DTS 
   var dir = fixture(t);
   var dts = path.join(dir, "dts25"), hook = path.join(dir, "hook"), init = path.join(dts, "init_dts25.sh");
   function run(on) {
-    var r = sh(service.w25DvFelSteps(on)
+    var r = sh(service.w25DvP7FelSteps(on)
       .split("/var/lib/webosbrew/init.d/restore_dts25").join(hook)
       .split("$W25_HOME/dts25").join(dts)
       .split("$W25_HOME/demux25").join(dir + "/demux25")
@@ -186,20 +234,30 @@ test("the switch writes its choice and runs the installed script only while DTS 
   }
   var script = 'w25_fel_wanted() {\n:\n}\necho "ran $W25_REFRESH_MEDIA" >> ' + dir + "/runs\n: > " + dir + "/fel\necho APPLIED=verified";
   write(init, script);
-  assert.match(run(true), /^DV_FEL=1$/m);
-  assert.equal(fs.readFileSync(path.join(dts, "dv-fel"), "utf8"), "on\n");
+  assert.match(run(true), /^DV_P7_FEL=1$/m);
+  assert.equal(fs.readFileSync(path.join(dts, "dv-p7-fel"), "utf8"), "on\n");
+  assert.ok(!fs.existsSync(path.join(dts, "dv-fel")), "no legacy marker without an old live hook");
   assert.ok(!fs.existsSync(path.join(dir, "runs")), "DTS off: nothing is applied");
   write(hook, "");
   var out = run(true);
-  assert.match(out, /^FEL_RAN=1$/m);
-  assert.match(out, /^DV_FEL_LIVE=1$/m);
-  assert.match(out, /^FEL_STAGED=0$/m);
-  assert.match(run(false), /^DV_FEL=0$/m);
+  assert.match(out, /^FEL_P7_RAN=1$/m);
+  assert.match(out, /^DV_P7_FEL_LIVE=1$/m);
+  assert.match(out, /^FEL_P7_STAGED=0$/m);
+  assert.equal(fs.readFileSync(path.join(dts, "dv-fel"), "utf8"), "on\n", "an old live hook still reads the legacy marker");
+  assert.match(run(false), /^DV_P7_FEL=0$/m);
+  assert.equal(fs.readFileSync(path.join(dts, "dv-p7-fel"), "utf8"), "off\n");
   assert.equal(fs.readFileSync(path.join(dts, "dv-fel"), "utf8"), "off\n");
   assert.equal(fs.readFileSync(path.join(dir, "runs"), "utf8"), "ran 1\nran 1\n");
+  write(init, "FEL_LEGACY_FLAG=legacy\n" + script);
+  assert.match(run(false), /^DV_P7_FEL=0$/m);
+  assert.equal(fs.existsSync(path.join(dts, "dv-fel")), false, "new hook no longer needs the old marker");
+  // The profile-specific names must also work once Apply has installed the new hook.
+  write(init, "FEL_P7_LEGACY_FLAG=legacy\n" + script.replace("w25_fel_wanted", "w25_p7_fel_wanted"));
+  assert.match(run(true), /^FEL_P7_RAN=1$/m);
+  assert.equal(fs.existsSync(path.join(dts, "dv-fel")), false);
   // A script from before this switch would only reapply what it knows.
   write(init, 'echo old >> ' + dir + "/runs");
-  assert.doesNotMatch(run(true), /FEL_RAN/);
+  assert.doesNotMatch(run(true), /FEL_P7_RAN/);
   assert.doesNotMatch(fs.readFileSync(path.join(dir, "runs"), "utf8"), /old/);
 });
 
@@ -222,35 +280,55 @@ test("the switch's refresh retires an idle player, never a playing one", functio
 
 var w25 = "webos25-armel-gst124";
 
-test("setDvFel reports what the TV did, and only on webOS 25 and the C1", async function () {
-  async function set(stdout, enabled) { return call(w25, stdout, "setDvFel", {enabled: enabled !== false}); }
-  assert.equal((await set("DV_FEL=1\nFEL_RAN=1\nFEL_STAGED=1\nDV_FEL_LIVE=1\n")).summary, "Full Dolby Vision on, from the next video.");
-  assert.match((await set("DV_FEL=1\nFEL_STAGED=1\nDV_FEL_LIVE=0\n")).summary, /after Apply/);
-  assert.match((await set("DV_FEL=1\nFEL_RAN=1\nFEL_STAGED=0\nDV_FEL_LIVE=0\n")).summary, /after Apply/);
-  assert.match((await set("DV_FEL=1\nFEL_RAN=1\nFEL_STAGED=1\nDV_FEL_LIVE=0\n")).summary, /not registered yet/);
-  assert.match((await set("DV_FEL=0\nFEL_RAN=1\n", false)).summary, /off/);
-  assert.equal((await set("DV_FEL=0\n")).returnValue, false, "an unwritten marker is not success");
-  var refused = await set("DV_FEL=1\nREFUSED=drift\nREASON=the TV changed\nFEL_RAN=1\n");
+test("setDvP7Fel reports what the TV did, and only on webOS 25 and the C1", async function () {
+  async function set(stdout, enabled) { return call(w25, stdout, "setDvP7Fel", {enabled: enabled !== false}); }
+  assert.equal((await set("DV_P7_FEL=1\nFEL_P7_RAN=1\nFEL_P7_STAGED=1\nDV_P7_FEL_LIVE=1\n")).summary, "Full Dolby Vision on, from the next video.");
+  assert.match((await set("DV_P7_FEL=1\nFEL_P7_STAGED=1\nDV_P7_FEL_LIVE=0\n")).summary, /after Apply/);
+  assert.match((await set("DV_P7_FEL=1\nFEL_P7_RAN=1\nFEL_P7_STAGED=0\nDV_P7_FEL_LIVE=0\n")).summary, /after Apply/);
+  assert.match((await set("DV_P7_FEL=1\nFEL_P7_RAN=1\nFEL_P7_STAGED=1\nDV_P7_FEL_LIVE=0\n")).summary, /not registered yet/);
+  assert.match((await set("DV_P7_FEL=0\nFEL_P7_RAN=1\n", false)).summary, /off/);
+  assert.equal((await set("DV_P7_FEL=0\n")).returnValue, false, "an unwritten marker is not success");
+  var alias = await call(w25, "DV_P7_FEL=1\nFEL_P7_RAN=1\nFEL_P7_STAGED=1\nDV_P7_FEL_LIVE=1\n", "setDvFel", {enabled: true});
+  assert.equal(alias.summary, "Full Dolby Vision on, from the next video.");
+  var refused = await set("DV_P7_FEL=1\nREFUSED=drift\nREASON=the TV changed\nFEL_P7_RAN=1\n");
   assert.equal(refused.returnValue, false);
   assert.equal(refused.errorText, "the TV changed");
-  assert.equal((await call("cx-armv7-gst114", "DV_FEL=1\n", "setDvFel", {enabled: true})).returnValue, false);
+  assert.equal((await call("cx-armv7-gst114", "DV_P7_FEL=1\n", "setDvP7Fel", {enabled: true})).returnValue, false);
 });
 
-test("status offers FEL only with every prerequisite", async function () {
-  var all = {HOOK: "1", DTSDEC: "1", P7DV: "1", FEL_PAYLOAD: "1", FEL_DECODER: "1", DV_FEL: "1", DV_FEL_LIVE: "1"};
+test("status offers profile 7 FEL only with every prerequisite", async function () {
+  var all = {HOOK: "1", DTSDEC: "1", P7DV: "1", FEL_P7_PAYLOAD: "1", FEL_P7_DECODER: "1", DV_P7_FEL: "1", DV_P7_FEL_LIVE: "1"};
   function status(over) {
     var kv = Object.assign({}, all, over);
     return call(w25, Object.keys(kv).map(function (k) { return k + "=" + kv[k]; }).join("\n"), "status");
   }
   var s = await status();
-  assert.deepEqual([s.dvFelAvailable, s.dvFelRequested, s.dvFelReady], [true, true, true]);
-  for (var k of ["HOOK", "DTSDEC", "P7DV", "FEL_PAYLOAD", "FEL_DECODER"]) {
+  assert.deepEqual([s.dvP7FelAvailable, s.dvP7FelRequested, s.dvP7FelReady], [true, true, true]);
+  assert.deepEqual([s.dvFelAvailable, s.dvFelRequested, s.dvFelReady], [true, true, true], "old status names are aliases");
+  for (var k of ["HOOK", "DTSDEC", "P7DV", "FEL_P7_PAYLOAD", "FEL_P7_DECODER"]) {
     var o = {};
     o[k] = "0";
-    assert.equal((await status(o)).dvFelAvailable, false, k);
+    assert.equal((await status(o)).dvP7FelAvailable, false, k);
   }
   assert.ok(service.w25StatusProbe().includes("shvc-layer"));
   assert.ok(service.DETECT_PROBE.includes("/payload/webos25-demux/libgstdovifel.so"));
+});
+
+test("status keeps the profile 4 prerequisites, choice and registration separate from profile 7", async function () {
+  var p7 = {HOOK: "1", DTSDEC: "1", P7DV: "1", FEL_P7_PAYLOAD: "1", FEL_P7_DECODER: "1", DV_P7_FEL: "1", DV_P7_FEL_LIVE: "1"};
+  var p4 = {FEL_P4_PAYLOAD: "1", FEL_P4_DECODER: "1", DV_P4_FEL: "1", DV_P4_FEL_LIVE: "1"};
+  async function status(over) {
+    var kv = Object.assign({}, p7, p4, over);
+    return call(w25, Object.keys(kv).map(function (k) { return k + "=" + kv[k]; }).join("\n"), "status");
+  }
+  var s = await status({DV_P4_FEL: "0", DV_P4_FEL_LIVE: "0"});
+  assert.deepEqual([s.dvP7FelRequested, s.dvP7FelReady, s.dvP4FelRequested, s.dvP4FelReady], [true, true, false, false]);
+  s = await status({FEL_P4_DECODER: "0", FEL_P4_PAYLOAD: "0"});
+  assert.deepEqual([s.dvP7FelAvailable, s.dvP4FelAvailable, s.dvP4FelPayload], [true, false, false]);
+  s = await status({DV_P7_FEL: "0", DV_P7_FEL_LIVE: "0"});
+  assert.deepEqual([s.dvP7FelRequested, s.dvP7FelReady, s.dvP4FelRequested, s.dvP4FelReady], [false, false, true, true]);
+  s = await status({});
+  assert.deepEqual([s.dvP4FelAvailable, s.dvP4FelPayload, s.dvP4FelRequested, s.dvP4FelReady], [true, true, true, true]);
 });
 
 /* webOS 6 (C1/G1): the same switch with a build of its own. */
@@ -360,13 +438,13 @@ test("the C1 switch: off by default, on from the next video, kept by Enable, and
   tv.steps(service.cxEnable(true));
   assert.deepEqual(tv.fel(), OFF);
   var s = await tv.status();
-  assert.deepEqual([s.dvFelAvailable, s.dvFelRequested, s.dvFelReady, s.dvFelRefusal], [true, false, false, ""]);
+  assert.deepEqual([s.dvP7FelAvailable, s.dvP7FelRequested, s.dvP7FelReady, s.dvP7FelRefusal], [true, false, false, ""]);
 
-  var out = tv.steps(service.c1DvFelSteps(true));
+  var out = tv.steps(service.c1DvP7FelSteps(true));
   assert.deepEqual(tv.fel(), ON);
-  assert.equal((await call(C1, out, "setDvFel", {enabled: true})).summary, "Full Dolby Vision on, from the next video.");
+  assert.equal((await call(C1, out, "setDvP7Fel", {enabled: true})).summary, "Full Dolby Vision on, from the next video.");
   s = await tv.status();
-  assert.deepEqual([s.dvFelRequested, s.dvFelReady], [true, true]);
+  assert.deepEqual([s.dvP7FelRequested, s.dvP7FelReady], [true, true]);
 
   tv.steps(service.cxEnable(true));
   assert.deepEqual(tv.fel(), ON);
@@ -376,25 +454,50 @@ test("the C1 switch: off by default, on from the next video, kept by Enable, and
   tv.steps(service.cxEnable(true));
 
   tv.scans();
-  out = tv.steps(service.c1DvFelSteps(false));
+  out = tv.steps(service.c1DvP7FelSteps(false));
   assert.deepEqual(tv.fel(), OFF);
   assert.deepEqual(tv.scans(), ["without"]);
-  assert.equal((await call(C1, out, "setDvFel", {enabled: false})).summary, "Full Dolby Vision off, from the next video.");
+  assert.equal((await call(C1, out, "setDvP7Fel", {enabled: false})).summary, "Full Dolby Vision off, from the next video.");
 
-  tv.steps(service.c1DvFelSteps(true));
+  tv.steps(service.c1DvP7FelSteps(true));
   tv.steps(service.cxDisable());
   assert.equal(tv.fel().live, false);
   assert.equal(tv.fel().flag, true, "Turn off keeps the choice");
   // It can be taken back while DTS is off, and nothing is applied then.
   tv.scans();
-  out = tv.steps(service.c1DvFelSteps(false));
+  out = tv.steps(service.c1DvP7FelSteps(false));
   assert.deepEqual(tv.fel(), OFF);
   assert.deepEqual(tv.scans(), []);
-  assert.equal((await call(C1, out, "setDvFel", {enabled: false})).returnValue, true);
+  assert.equal((await call(C1, out, "setDvP7Fel", {enabled: false})).returnValue, true);
 
   tv.steps(service.cxEnable(true));
-  tv.steps(service.c1DvFelSteps(true));
+  tv.steps(service.c1DvP7FelSteps(true));
   tv.steps(service.cxUninstall());
+  assert.deepEqual(tv.fel(), OFF);
+});
+
+test("C1 Apply migrates the old presence marker, including when Off is selected before Apply", async function (t) {
+  var tv = c1App(t), old = INSTALLED + "/dtsc1/dv-fel", current = INSTALLED + "/dtsc1/dv-p7-fel";
+  tv.steps(service.cxEnable(true));
+  tv.write(old, "");
+  var before = await tv.status();
+  assert.equal(before.dvP7FelRequested, true);
+  assert.equal(before.dvFelRequested, true);
+  assert.equal(tv.has(current), false, "status is read-only");
+  tv.steps(service.cxEnable(true));
+  assert.deepEqual(tv.fel(), ON);
+  assert.ok(tv.has(current) && !tv.has(old));
+  tv.steps(service.cxEnable(true));
+  assert.deepEqual(tv.fel(), ON, "repeat Apply is idempotent");
+  tv.write(old, "");
+  tv.steps(service.c1DvP7FelSteps(false));
+  assert.deepEqual(tv.fel(), OFF);
+  assert.ok(!tv.has(current) && !tv.has(old), "Off cannot resurrect the legacy choice");
+  tv.write(old, "");
+  tv.steps(service.c1DvP7FelSteps(false));
+  assert.deepEqual(tv.fel(), OFF);
+  assert.equal(tv.has(old), false, "Off also works before migration");
+  tv.steps(service.cxEnable(true));
   assert.deepEqual(tv.fel(), OFF);
 });
 
@@ -404,11 +507,11 @@ test("the C1 switch says why it can't be turned on, and a press then changes not
     tv.steps(service.cxEnable(true));
     change(tv);
     var s = await tv.status();
-    assert.equal(s.dvFelAvailable, false, String(why));
-    assert.match(s.dvFelRefusal, why);
-    var out = tv.steps(service.c1DvFelSteps(true)), r = await call(C1, out, "setDvFel", {enabled: true});
+    assert.equal(s.dvP7FelAvailable, false, String(why));
+    assert.match(s.dvP7FelRefusal, why);
+    var out = tv.steps(service.c1DvP7FelSteps(true)), r = await call(C1, out, "setDvP7Fel", {enabled: true});
     assert.equal(r.returnValue, false);
-    assert.equal(r.errorText, s.dvFelRefusal, "the same words on the switch and on a press");
+    assert.equal(r.errorText, s.dvP7FelRefusal, "the same words on the switch and on a press");
     assert.deepEqual(tv.fel(), OFF, String(why));
   }
   await refused(function (tv) { tv.write("vdec.sha", "0".repeat(64)); }, /firmware 03\.53\.45/);
@@ -420,7 +523,7 @@ test("the C1 switch says why it can't be turned on, and a press then changes not
 test("the C1 switch after a firmware change: the plugin is out at the next start, and the status says so", async function (t) {
   var tv = c1App(t);
   tv.steps(service.cxEnable(true));
-  tv.steps(service.c1DvFelSteps(true));
+  tv.steps(service.c1DvP7FelSteps(true));
   tv.write("vdec.sha", "f".repeat(64));
   // A restart: LG's own registry and /run are fresh.
   write(tv.reg, "stock");
@@ -431,26 +534,26 @@ test("the C1 switch after a firmware change: the plugin is out at the next start
   assert.deepEqual(tv.scans(), ["without"]);
   assert.ok(tv.has("run/dts25/p7-dv"));
   var s = await tv.status();
-  assert.deepEqual([s.dvFelRequested, s.dvFelReady, s.dvFelAvailable], [true, false, false]);
-  assert.match(s.dvFelRefusal, /firmware 03\.53\.45/);
+  assert.deepEqual([s.dvP7FelRequested, s.dvP7FelReady, s.dvP7FelAvailable], [true, false, false]);
+  assert.match(s.dvP7FelRefusal, /firmware 03\.53\.45/);
 });
 
 test("a CX status has no FEL fields", async function (t) {
   var s = await call("cx-armv7-gst114", c1App(t).steps(service.cxStatusProbe()), "status");
-  assert.equal("dvFelAvailable" in s, false);
+  assert.equal("dvP7FelAvailable" in s, false);
 });
 
 test("the switch on a C1: shown with DTS on, locked with the reason, and never locked while on", function () {
   var V = require("../../js/view.js");
-  function view(over) { return V.dvFelView(Object.assign({profile: C1, model: "OLED55C16LA", hookInstalled: true, dvFelAvailable: true, dvFelRefusal: ""}, over || {})); }
+  function view(over) { return V.dvP7FelView(Object.assign({profile: C1, model: "OLED55C16LA", hookInstalled: true, dvP7FelAvailable: true, dvP7FelRefusal: ""}, over || {})); }
   var v = view();
   assert.deepEqual([v.show, v.checked, v.disabled, v.text], [true, false, false, "Off"]);
   assert.match(v.desc, /Two C1s have played part of a film, no whole film yet\.$/);
-  v = view({dvFelAvailable: false, dvFelRefusal: "Only works with TV firmware 03.53.45 so far."});
+  v = view({dvP7FelAvailable: false, dvP7FelRefusal: "Only works with TV firmware 03.53.45 so far."});
   assert.deepEqual([v.show, v.disabled, v.note], [true, true, "Only works with TV firmware 03.53.45 so far."]);
   assert.equal(view({hookInstalled: false}).show, false);
-  assert.equal(view({dvFelRequested: true, dvFelReady: true}).text, "On");
-  v = view({dvFelRequested: true, dvFelAvailable: false, dvFelRefusal: "Only works with TV firmware 03.53.45 so far."});
+  assert.equal(view({dvP7FelRequested: true, dvP7FelReady: true}).text, "On");
+  v = view({dvP7FelRequested: true, dvP7FelAvailable: false, dvP7FelRefusal: "Only works with TV firmware 03.53.45 so far."});
   assert.deepEqual([v.disabled, v.cls, v.text], [false, "warn", "On, not used. Only works with TV firmware 03.53.45 so far."]);
   assert.equal(view({profile: "cx-armv7-gst114"}).show, false);
 });

@@ -14,7 +14,7 @@ var c2DdOff = require("./c2-shell").c2DdOff;
 var c2Enable = require("./c2-shell").c2Enable;
 var c1PassthroughSteps = require("./cx-shell").c1PassthroughSteps;
 var c1PtReceiver = require("./cx-shell").c1PtReceiver;
-var c1DvFelSteps = require("./cx-shell").c1DvFelSteps;
+var c1DvP7FelSteps = require("./cx-shell").c1DvP7FelSteps;
 var c1HttpsSteps = require("./cx-shell").c1HttpsSteps;
 var c1TrueHdSteps = require("./cx-shell").c1TrueHdSteps;
 var cxEac3Steps = require("./cx-shell").cxEac3Steps;
@@ -45,7 +45,8 @@ var w25MultichOutput = require("./w25-optin").w25MultichOutput;
 var w25MultichShared = require("./w25-optin").w25MultichShared;
 var w25DvL5FullSteps = require("./w25-optin").w25DvL5FullSteps;
 var w25DvHdr10Steps = require("./w25-optin").w25DvHdr10Steps;
-var w25DvFelSteps = require("./w25-optin").w25DvFelSteps;
+var w25DvP7FelSteps = require("./w25-optin").w25DvP7FelSteps;
+var w25DvP4FelSteps = require("./w25-optin").w25DvP4FelSteps;
 var w25HdmiDtsSteps = require("./w25-optin").w25HdmiDtsSteps;
 var w25TruehdNativeSteps = require("./w25-optin").w25TruehdNativeSteps;
 var w25ThdAtmosOutput = require("./w25-optin").w25ThdAtmosOutput;
@@ -501,8 +502,8 @@ service.register("setTruehdAtmos", function (message) {
   });
 });
 
-/* setDvFel: {enabled:boolean}. webOS 25 and the C1: Full Dolby Vision for profile 7 films. */
-service.register("setDvFel", function (message) {
+/* setDvP7Fel: {enabled:boolean}. webOS 25 and the C1: Full Dolby Vision for profile 7 films. */
+function setDvP7Fel(message) {
   var want = !!(message.payload && message.payload.enabled);
   detectProfile().then(function (d) {
     if (d.profile !== PROFILE_W25 && d.profile !== PROFILE_C1) {
@@ -510,18 +511,46 @@ service.register("setDvFel", function (message) {
         errorText: "Full Dolby Vision is only available on the webOS 25 and C1/G1 profiles (found '" + d.profile + "')." });
       return;
     }
-    return rootExec(d.profile === PROFILE_C1 ? c1DvFelSteps(want) : w25DvFelSteps(want)).then(function (r) {
+    return rootExec(d.profile === PROFILE_C1 ? c1DvP7FelSteps(want) : w25DvP7FelSteps(want)).then(function (r) {
       var kv = parseKv(r.stdout);
-      if (kv.ERROR || kv.REFUSED || kv.DV_FEL !== (want ? "1" : "0")) {
+      if (kv.ERROR || kv.REFUSED || kv.DV_P7_FEL !== (want ? "1" : "0")) {
         message.respond({ returnValue: false, errorText: kv.ERROR || kv.REASON || "The setting could not be changed." });
         return;
       }
-      logActionResult("dv-fel", d.profile, want ? "on" : "off", "live=" + (kv.DV_FEL_LIVE || ""));
+      logActionResult("dv-p7-fel", d.profile, want ? "on" : "off", "live=" + (kv.DV_P7_FEL_LIVE || ""));
       message.respond({ returnValue: true, profile: d.profile, enabled: want,
         summary: !want ? "Full Dolby Vision off, from the next video."
-          : kv.DV_FEL_LIVE === "1" ? "Full Dolby Vision on, from the next video."
-          : kv.FEL_RAN !== "1" || kv.FEL_STAGED !== "1" ? "Full Dolby Vision on. It starts after Apply."
+          : kv.DV_P7_FEL_LIVE === "1" ? "Full Dolby Vision on, from the next video."
+          : kv.FEL_P7_RAN !== "1" || kv.FEL_P7_STAGED !== "1" ? "Full Dolby Vision on. It starts after Apply."
           : "Full Dolby Vision on, not registered yet. Use Restart TV in More settings." });
+    });
+  }).catch(function (e) {
+    message.respond({ returnValue: false, errorText: e.errorText || e.message || String(e) });
+  });
+}
+service.register("setDvP7Fel", setDvP7Fel);
+service.register("setDvFel", setDvP7Fel); // Compatibility with earlier app versions.
+
+/* setDvP4Fel: {enabled:boolean}. Full Dolby Vision for profile 4 films on the new video decoder. */
+service.register("setDvP4Fel", function (message) {
+  var want = !!(message.payload && message.payload.enabled);
+  detectProfile().then(function (d) {
+    if (d.profile !== PROFILE_W25) {
+      message.respond({ returnValue: false, profile: d.profile, supported: false,
+        errorText: "Profile 4 FEL needs the modern FEL plugin and the new video decoder." });
+      return;
+    }
+    return rootExec(w25DvP4FelSteps(want)).then(function (r) {
+      var kv = parseKv(r.stdout);
+      if (kv.ERROR || kv.REFUSED || kv.DV_P4_FEL !== (want ? "1" : "0")) {
+        message.respond({ returnValue: false, errorText: kv.ERROR || kv.REASON || "The setting could not be changed." });
+        return;
+      }
+      logActionResult("dv-p4-fel", d.profile, want ? "on" : "off", "live=" + (kv.DV_P4_FEL_LIVE || ""));
+      message.respond({ returnValue: true, profile: d.profile, enabled: want,
+        summary: !want && kv.DV_P4_FEL_LIVE !== "1" ? "Profile 4 FEL off, from the next video."
+          : want && kv.DV_P4_FEL_LIVE === "1" ? "Profile 4 FEL on, from the next video."
+          : "Profile 4 FEL saved, but the registry has not changed yet. Use Restart TV in More settings." });
     });
   }).catch(function (e) {
     message.respond({ returnValue: false, errorText: e.errorText || e.message || String(e) });

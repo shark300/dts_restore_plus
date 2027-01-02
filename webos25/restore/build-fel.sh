@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# build-fel.sh -- Reproducible cross-build of the `dovifelparse` GStreamer plugin for
+# build-fel.sh -- Reproducible cross-build of the `dovip7felparse` GStreamer plugin for
 # webOS 25 and 26: Dolby Vision profile 7 with its full enhancement layer (FEL).
 #
 # Target ABI (LG C5, firmware 33.31.68, from LG's own libraries): ELF32 ARM, EABI5
@@ -55,7 +55,7 @@ TEE=$!
 trap 'exec >&- 2>&-; wait $TEE' EXIT
 export PKG_CONFIG_LIBDIR=/usr/lib/arm-linux-gnueabi/pkgconfig:/usr/share/pkgconfig
 so=/out/libgstdovifel.so
-echo "=== dovifelparse for webOS 25 and 26 (GStreamer 1.24) ==="
+echo "=== dovip7felparse for webOS 25 and 26 (GStreamer 1.24) ==="
 echo "toolchain: $(arm-linux-gnueabi-gcc --version | head -1)"
 echo "gstreamer headers: $(pkg-config --modversion gstreamer-1.0), glib $(pkg-config --modversion glib-2.0)"
 arm-linux-gnueabi-gcc -march=armv7-a -mfloat-abi=softfp -mfpu=neon -shared -fPIC -O2 -std=gnu11 \
@@ -91,9 +91,38 @@ L=/usr/lib/arm-linux-gnueabi
 mkdir -p /tmp/core && cp "$L"/gstreamer-1.0/libgstcoreelements.so "$L"/gstreamer-1.0/libgstvideoparsersbad.so /tmp/core/
 export QEMU_LD_PREFIX=/usr/arm-linux-gnueabi LD_LIBRARY_PATH=$L:/lib/arm-linux-gnueabi
 export GST_PLUGIN_SYSTEM_PATH=/tmp/core GST_PLUGIN_PATH=/out GST_REGISTRY=/tmp/r.bin GST_REGISTRY_FORK=no G_DEBUG=fatal-criticals
-qemu-arm /tmp/tools/usr/bin/gst-inspect-1.0 dovifelparse > /tmp/i.txt || { echo "ERROR: dovifelparse does not register"; exit 1; }
+qemu-arm /tmp/tools/usr/bin/gst-inspect-1.0 dovip7felparse > /tmp/i.txt || { echo "ERROR: dovip7felparse does not register"; exit 1; }
 grep -E "Rank|Long-name|Klass|Version|dolby-vision" /tmp/i.txt
 grep -q "secondary + 12" /tmp/i.txt && grep -q "dolby-vision-profile: 7" /tmp/i.txt || { echo "ERROR: rank or caps"; exit 1; }
+qemu-arm /tmp/tools/usr/bin/gst-inspect-1.0 dovifelparse > /tmp/i-legacy.txt || { echo "ERROR: legacy P7 alias does not register"; exit 1; }
+grep -q "marginal (64)" /tmp/i-legacy.txt && grep -q "dolby-vision-profile: 7" /tmp/i-legacy.txt || { echo "ERROR: legacy P7 rank or caps"; exit 1; }
+echo "legacy P7 factory: marginal rank, profile 7 caps"
+# Exercise the real modern binary with a stand-in for the new decoder firmware.
+mkdir -p /run/dts25 /lib/firmware
+printf vx_codec > /lib/firmware/vdec.bin
+for selection in 7 4 both; do
+  case "$selection" in
+    7) printf '7\n' > /run/dts25/fel-profiles; p7=1; p4=0 ;;
+    4) printf '4\n' > /run/dts25/fel-profiles; p7=0; p4=1 ;;
+    both) printf '4 7\n' > /run/dts25/fel-profiles; p7=1; p4=1 ;;
+  esac
+  export GST_REGISTRY=/tmp/r-$selection.bin GST_REGISTRY_UPDATE=yes
+  qemu-arm /tmp/tools/usr/bin/gst-inspect-1.0 > /tmp/scan-$selection.txt
+  export GST_REGISTRY_UPDATE=no
+  for profile in 7 4; do
+    case "$profile" in 7) factory=dovip7felparse; want=$p7 ;; 4) factory=dovip4felparse; want=$p4 ;; esac
+    have=0
+    if qemu-arm /tmp/tools/usr/bin/gst-inspect-1.0 "$factory" > "/tmp/i-$selection-$profile.txt" 2>&1; then
+      have=1
+      grep -q "dolby-vision-profile: $profile" "/tmp/i-$selection-$profile.txt"
+    fi
+    [ "$want" = "$have" ] || { echo "ERROR: $selection selects unexpected $factory ($have)"; exit 1; }
+  done
+  have=0
+  if qemu-arm /tmp/tools/usr/bin/gst-inspect-1.0 dovifelparse > "/tmp/i-$selection-legacy.txt" 2>&1; then have=1; fi
+  [ "$have" = "$p7" ] || { echo "ERROR: legacy P7 alias selection ($have)"; exit 1; }
+  echo "selection $selection: P7=$p7 P4=$p4"
+done
 echo; echo "OK"
 CONTAINER_EOF
 echo "Artifacts in $OUT"

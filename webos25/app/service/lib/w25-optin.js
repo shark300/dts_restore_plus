@@ -9,12 +9,14 @@ var APPBASE_PRELUDE = require("./constants").APPBASE_PRELUDE;
 var PAYLOAD_W25 = require("./constants").PAYLOAD_W25;
 var W25_DEST = require("./constants").W25_DEST;
 var W25_DMX_DEST = require("./constants").W25_DMX_DEST;
-var W25_FEL_LIVE = require("./constants").W25_FEL_LIVE;
+var W25_FEL_P7_LIVE = require("./constants").W25_FEL_P7_LIVE;
+var W25_FEL_P4_LIVE = require("./constants").W25_FEL_P4_LIVE;
 var W25_HOOK = require("./constants").W25_HOOK;
 var W25_INIT_SCRIPT = require("./constants").W25_INIT_SCRIPT;
 var W25_KMOD_DEST = require("./constants").W25_KMOD_DEST;
 var W25_MKV_LIVE = require("./constants").W25_MKV_LIVE;
 var W25_P7_DV = require("./constants").W25_P7_DV;
+var W25_REG_TARGET = require("./constants").W25_REG_TARGET;
 
 /* setMakeupGain: write BOTH gain.conf files (DTS + TrueHD/MLP) via rootExec --
  * now the full per-codec config: the bare-float gain line PLUS the DRC
@@ -96,13 +98,26 @@ var W25_DV_L5_FULL_FLAG = W25_DEST + "/dv-l5-full";
  * start while this exists, so LG plays their HDR10 base layer (build-demux.sh, issue #104). */
 var W25_DV_HDR10_FLAG = W25_DEST + "/dv-hdr10";
 
-/* Full Dolby Vision. The marker says "on" or "off"; the boot script reads it (w25_fel_wanted). */
-var W25_DV_FEL_FLAG = W25_DEST + "/dv-fel";
+/* Full Dolby Vision. The marker says "on" or "off"; the boot script reads it (w25_p7_fel_wanted). */
+var W25_DV_P7_FEL_FLAG = W25_DEST + "/dv-p7-fel";
+/* A separate choice; the profile 4 factory is registered only while this exists. */
+var W25_DV_P4_FEL_FLAG = W25_DEST + "/dv-p4-fel";
+
+function w25P4FelDecoderSh() {
+  var from = W25_COMPAT_SH.indexOf("w25_p4_fel_decoder() {");
+  return W25_COMPAT_SH.slice(from, W25_COMPAT_SH.indexOf("}", from) + 1).join("\n");
+}
+
+function w25P4FelLiveSh() {
+  return 'w25_p4_fel_live() { [ -e ' + W25_FEL_P4_LIVE +
+    ' ] && GST_REGISTRY_1_0=' + W25_REG_TARGET + ' GST_REGISTRY_UPDATE=no GST_REGISTRY_FORK=no ' +
+    'timeout 5 gst-inspect-1.0 dovip4felparse >/dev/null 2>&1; }';
+}
 
 /* The boot script's own answer to "is it wanted", so the app never decides the default. */
-function w25FelWantedSh() {
-  var from = W25_COMPAT_SH.indexOf("w25_fel_wanted() {");
-  return W25_COMPAT_SH.filter(function (l) { return /^FEL_(FLAG|DEFAULT)=/.test(l); })
+function w25P7FelWantedSh() {
+  var from = W25_COMPAT_SH.indexOf("w25_p7_fel_wanted() {");
+  return W25_COMPAT_SH.filter(function (l) { return /^FEL_P7_(FLAG|LEGACY_FLAG|DEFAULT)=/.test(l); })
     .concat(W25_COMPAT_SH.slice(from, W25_COMPAT_SH.indexOf("}", from) + 1)).join("\n");
 }
 
@@ -320,19 +335,49 @@ function w25DvHdr10Steps(on) {
 /* The plugin is in the registry only after the boot script's rescan, and LG's idle player
  * keeps the registry it started with: run the installed script, which retires it. Never
  * while DTS is off (that would apply it), nor with a script from before this switch. */
-function w25DvFelSteps(on) {
+function w25DvP7FelSteps(on) {
   return ["set -u",
-    'mkdir -p ' + W25_DEST + ' && echo ' + (on ? "on" : "off") + ' > ' + W25_DV_FEL_FLAG,
-    w25FelWantedSh(),
-    'echo "DV_FEL=$(w25_fel_wanted && echo 1 || echo 0)"',
-    'if [ -e ' + W25_HOOK + ' ] && grep -q "^w25_fel_wanted()" "' + W25_INIT_SCRIPT + '" 2>/dev/null; then',
+    w25P7FelWantedSh(),
+    'mkdir -p ' + W25_DEST + ' || { echo "ERROR=The FEL choice could not be saved."; exit 1; }',
+    'w25_p7_fel_write() { [ ! -d "$1" ] && printf "%s\\n" ' + (on ? "on" : "off") + ' > "$1.new" && mv -f "$1.new" "$1"; }',
+    // A stale installed script still reads dv-fel. Save the same choice to both
+    // names until Apply installs the new script; in particular, Off must work.
+    'OLD_P7_FEL_HOOK=0',
+    'if [ -e ' + W25_HOOK + ' ] && ! grep -q -e "^FEL_P7_LEGACY_FLAG=" -e "^FEL_LEGACY_FLAG=" "' + W25_INIT_SCRIPT + '" 2>/dev/null; then OLD_P7_FEL_HOOK=1; fi',
+    'if [ "$OLD_P7_FEL_HOOK" = 1 ]; then w25_p7_fel_write "$FEL_P7_LEGACY_FLAG" || { echo "ERROR=The legacy FEL choice could not be saved."; exit 1; }; fi',
+    'w25_p7_fel_write "' + W25_DV_P7_FEL_FLAG + '" || { echo "ERROR=The FEL choice could not be saved."; exit 1; }',
+    'if [ "$OLD_P7_FEL_HOOK" = 0 ]; then rm -f "$FEL_P7_LEGACY_FLAG" || { echo "ERROR=The legacy FEL choice could not be removed."; exit 1; }; fi',
+    'echo "DV_P7_FEL=$(w25_p7_fel_wanted && echo 1 || echo 0)"',
+    'if [ -e ' + W25_HOOK + ' ] && grep -q -e "^w25_p7_fel_wanted()" -e "^w25_fel_wanted()" "' + W25_INIT_SCRIPT + '" 2>/dev/null; then',
     // W25_REFRESH_MEDIA is for a boot script from before gate 90.
     '  APPLY=$(W25_REFRESH_MEDIA=1 W25_NO_APPDTS=1 sh "' + W25_INIT_SCRIPT + '" </dev/null 2>/dev/null)',
     '  printf "%s\\n" "$APPLY" | grep -e "^REFUSED=" -e "^REASON=" -e "^ERROR="',
-    '  echo "FEL_RAN=1"',
+    '  echo "FEL_P7_RAN=1"',
     'fi',
-    'echo "FEL_STAGED=$([ -s ' + W25_DMX_DEST + '/libgstdovifel.so ] && echo 1 || echo 0)"',
-    'echo "DV_FEL_LIVE=$([ -e ' + W25_FEL_LIVE + ' ] && echo 1 || echo 0)"',
+    'echo "FEL_P7_STAGED=$([ -s ' + W25_DMX_DEST + '/libgstdovifel.so ] && echo 1 || echo 0)"',
+    'echo "DV_P7_FEL_LIVE=$([ -e ' + W25_FEL_P7_LIVE + ' ] && echo 1 || echo 0)"',
+    "exit 0"
+  ].join("\n");
+}
+
+/* The registry's profile 4 factory is independent of the profile 7 factory, but
+ * uses the same optional plugin. Never enable Full Dolby Vision on the user's behalf. */
+function w25DvP4FelSteps(on) {
+  return ["set -u",
+    w25P4FelDecoderSh(),
+    w25P4FelLiveSh(),
+    on ? [
+      'if [ ! -e ' + W25_HOOK + ' ]; then echo "ERROR=Turn on DTS first."; exit 0; fi',
+      'if ! w25_p4_fel_decoder; then echo "ERROR=Profile 4 FEL needs the new video decoder."; exit 0; fi',
+      'if ! grep -q /run/dts25/fel-profiles ' + W25_DMX_DEST + '/libgstdovifel.so 2>/dev/null || ! grep -q "^FEL_PROFILES=" "' + W25_INIT_SCRIPT + '" 2>/dev/null; then echo "ERROR=Apply the new payload first."; exit 0; fi',
+      'mkdir -p ' + W25_DEST + ' && : > ' + W25_DV_P4_FEL_FLAG
+    ].join("\n") : 'rm -f ' + W25_DV_P4_FEL_FLAG,
+    'echo "DV_P4_FEL=$([ -f ' + W25_DV_P4_FEL_FLAG + ' ] && echo 1 || echo 0)"',
+    'if [ -e ' + W25_HOOK + ' ] && grep -q "^FEL_PROFILES=" "' + W25_INIT_SCRIPT + '" 2>/dev/null; then',
+    '  APPLY=$(W25_REFRESH_MEDIA=1 W25_NO_APPDTS=1 sh "' + W25_INIT_SCRIPT + '" </dev/null 2>/dev/null)',
+    '  printf "%s\\n" "$APPLY" | grep -e "^REFUSED=" -e "^REASON=" -e "^ERROR="',
+    'fi',
+    'echo "DV_P4_FEL_LIVE=$(w25_p4_fel_live && echo 1 || echo 0)"',
     "exit 0"
   ].join("\n");
 }
@@ -412,9 +457,13 @@ module.exports = {
   W25_MULTICH_FLAG: W25_MULTICH_FLAG,
   W25_DV_L5_FULL_FLAG: W25_DV_L5_FULL_FLAG,
   W25_DV_HDR10_FLAG: W25_DV_HDR10_FLAG,
-  W25_DV_FEL_FLAG: W25_DV_FEL_FLAG,
-  w25FelWantedSh: w25FelWantedSh,
-  w25DvFelSteps: w25DvFelSteps,
+  W25_DV_P7_FEL_FLAG: W25_DV_P7_FEL_FLAG,
+  w25P7FelWantedSh: w25P7FelWantedSh,
+  w25DvP7FelSteps: w25DvP7FelSteps,
+  W25_DV_P4_FEL_FLAG: W25_DV_P4_FEL_FLAG,
+  w25P4FelDecoderSh: w25P4FelDecoderSh,
+  w25P4FelLiveSh: w25P4FelLiveSh,
+  w25DvP4FelSteps: w25DvP4FelSteps,
   W25_TRUEHD_NATIVE_FLAG: W25_TRUEHD_NATIVE_FLAG,
   w25RouteLogSteps: w25RouteLogSteps,
   w25HdReadinessSteps: w25HdReadinessSteps,

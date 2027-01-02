@@ -79,6 +79,12 @@
 
 typedef struct FelShvc FelShvc;
 
+/* The two input profiles supported by the converter. */
+typedef enum {
+  DV_PROFILE_4 = 4,
+  DV_PROFILE_7 = 7,
+} FelShvcProfile;
+
 typedef enum {
   FELSHVC_OK,
   FELSHVC_BAD_DATA,
@@ -102,8 +108,9 @@ typedef struct {
 } FelShvcUnit;
 
 /* length_size: bytes of the length in front of each NAL unit (1 to 4), 0 for
- * Annex B. NULL without memory. */
-FelShvc *felshvc_new (int length_size);
+ * Annex B. The input profile is fixed for the converter's lifetime.
+ * NULL without memory or with an unsupported profile. */
+FelShvc *felshvc_new (int length_size, FelShvcProfile profile);
 void felshvc_free (FelShvc * s);
 
 /* The film's frame rate for the parameter sets, such as 24000, 1001: the TV sets

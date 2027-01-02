@@ -1,13 +1,15 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
- * gstdovifel.c -- Dolby Vision profile 7 with its full enhancement layer (FEL).
+ * gstdovifel.c -- Dolby Vision with its full enhancement layer (FEL).
  *
- * dovifelparse takes the place of h265parse for profile 7 streams only. It is a
+ * dovip7felparse takes the place of h265parse for profile 7 streams only. The
+ * separately opted-in dovip4felparse handles profile 4 streams. Each is a
  * bin: LG's h265parse, then dovifelconv, which turns the film into two-layer
  * HEVC that the TV's decoder adds up itself (felshvc.h).
  *
- * A film it can't do goes on exactly as without this plugin: the main video with
- * the RPU rewritten by dovi-rpu-normalize.h. So the caps are held back until felshvc
- * has made its first picture or has refused, which takes a few frames.
+ * A profile 7 film it can't do goes on exactly as without this plugin: the main
+ * video with the RPU rewritten by dovi-rpu-normalize.h. Profile 4 has no plain
+ * fallback. The caps are held back until felshvc has made its first picture or
+ * has refused, which takes a few frames.
  *
  * LG's decoder has to be told about the two layers before it opens, and only a
  * property does that. decodebin3 makes the decoder after it has seen our caps, so
@@ -165,6 +167,7 @@ typedef struct {
   gboolean end_sequence;        /* the decoder still has pictures of another place */
   gint shown_fel;               /* for the log: -1 nothing yet, else FelShvcUnit.fel */
   gboolean l5_full;             /* Full-frame Dolby Vision was on when the film started */
+  FelShvcProfile profile;       /* input profile of this parser factory */
   gboolean more_buffers;        /* this film asked for them */
   guint pressure_limit;         /* configured capacity: base + accepted extra buffer request */
   guint pressure_peak, pressure_seek_peak;
@@ -288,6 +291,9 @@ conv_want_more_buffers (DoviFelConv * self, gboolean want)
   static GMutex films_lock;
   static guint films, more;
 
+  /* Both profiles allow up to six references per layer (Dolby Vision Profiles
+   * and Levels v1.2.92, section 4.2). The SHVC output has the same 4K buffer
+   * demand and uses the same decoder setting. */
   if (self->more_buffers == want || !dovifel_webos26 ())
     return;
   self->more_buffers = want;
@@ -574,8 +580,14 @@ static GstFlowReturn
 conv_refuse (DoviFelConv * self, const gchar * reason)
 {
   conv_note ("the enhancement layer can't be used: %s", reason);
-  if (!g_atomic_int_get (&self->two_layers))
+  if (self->profile == DV_PROFILE_7 && !g_atomic_int_get (&self->two_layers))
     return conv_decide (self, CONV_PLAIN);
+  /* There is no plain profile 4 conversion path: refuse instead of silently
+   * losing the enhancement layer or passing an unsupported stream downstream. */
+  if (self->profile == DV_PROFILE_4) {
+    GST_ELEMENT_ERROR (self, STREAM, DECODE, (NULL), ("profile 4 FEL: %s", reason));
+    return GST_FLOW_ERROR;
+  }
   GST_ELEMENT_ERROR (self, STREAM, DECODE, (NULL),
       ("this film can't follow one with two layers: %s", reason));
   return GST_FLOW_ERROR;
@@ -634,7 +646,7 @@ conv_probe (DoviFelConv * self)
     return;
   }
   self->no_fel = "no memory";
-  if ((self->fel = felshvc_new (self->length_size)) == NULL)
+  if ((self->fel = felshvc_new (self->length_size, self->profile)) == NULL)
     return;
   felshvc_set_buffers (self->fel, DOVIFEL_BUFFERS);
   felshvc_set_webos26 (self->fel, dovifel_webos26 ());
@@ -701,6 +713,8 @@ conv_chain (GstPad * pad, GstObject * parent, GstBuffer * buffer)
   ret = conv_push_units (self, duration);
   if (result == FELSHVC_OK || ret != GST_FLOW_OK)
     return ret;
+  if (self->profile == DV_PROFILE_4)
+    return conv_refuse (self, felshvc_reason (self->fel));
   /* Only the main video itself gets here: on from its next keyframe. */
   conv_note ("the main video stopped: %s", felshvc_reason (self->fel));
   if (result == FELSHVC_BAD_DATA) {
@@ -733,7 +747,7 @@ conv_event (GstPad * pad, GstObject * parent, GstEvent * event)
       gst_caps_replace (&self->caps, caps);
       conv_read_caps (self);
       if (first) {
-        conv_note_caps ("profile 7:", caps);
+        conv_note_caps (self->profile == DV_PROFILE_4 ? "profile 4:" : "profile 7:", caps);
         self->l5_full = dovi_l5_full_wanted ();
         g_object_set_data (G_OBJECT (self), DOVI_L5_FULL_KEY, GINT_TO_POINTER (self->l5_full));
         conv_probe (self);
@@ -758,10 +772,19 @@ conv_event (GstPad * pad, GstObject * parent, GstEvent * event)
       if (self->mode == CONV_PROBE && self->caps != NULL) {
         if (self->fel != NULL && felshvc_drain (self->fel) == FELSHVC_OK && conv_has_unit (self))
           conv_decide (self, CONV_FEL);
-        else
+        else {
           conv_refuse (self, "the film is too short");
+          if (self->profile == DV_PROFILE_4) {
+            gst_event_unref (event);
+            return FALSE;
+          }
+        }
       } else if (self->mode == CONV_FEL) {
-        felshvc_drain (self->fel);
+        if (felshvc_drain (self->fel) != FELSHVC_OK && self->profile == DV_PROFILE_4) {
+          conv_refuse (self, felshvc_reason (self->fel));
+          gst_event_unref (event);
+          return FALSE;
+        }
       }
       if (self->mode == CONV_FEL)
         conv_push_units (self, GST_CLOCK_TIME_NONE);
@@ -815,6 +838,7 @@ conv_finalize (GObject * object)
 static void
 dovi_fel_conv_init (DoviFelConv * self)
 {
+  self->profile = DV_PROFILE_7;
   g_mutex_init (&self->lock);
   g_queue_init (&self->held);
   self->sink = gst_pad_new_from_static_template (&conv_sink_template, "sink");
@@ -840,7 +864,7 @@ dovi_fel_conv_class_init (DoviFelConvClass * klass)
       "dts_restore_plus contributors");
 }
 
-/* --------------------------------------------------------------- dovifelparse */
+/* --------------------------------------------------------------- dovip7felparse */
 
 typedef struct {
   GstBin parent;
@@ -897,27 +921,36 @@ parse_hide_dolby (GstPad * pad, GstPadProbeInfo * info, gpointer user_data)
   return GST_PAD_PROBE_OK;
 }
 
-static void
-dovi_fel_parse_init (DoviFelParse * self)
+static DoviFelConv *
+parse_setup (GstBin * bin, GstStaticPadTemplate * sink_template, FelShvcProfile profile)
 {
   GstElement *parser = gst_element_factory_make ("h265parse", NULL);
   GstPad *pad;
 
-  self->conv = g_object_new (dovi_fel_conv_get_type (), NULL);
-  gst_bin_add (GST_BIN (self), GST_ELEMENT (self->conv));
+  DoviFelConv *conv = g_object_new (dovi_fel_conv_get_type (), NULL);
+
+  conv->profile = profile;
+  gst_bin_add (bin, GST_ELEMENT (conv));
   if (parser == NULL)
-    return;
-  gst_bin_add (GST_BIN (self), parser);
-  gst_element_link (parser, GST_ELEMENT (self->conv));
+    return conv;
+  gst_bin_add (bin, parser);
+  gst_element_link (parser, GST_ELEMENT (conv));
 
   pad = gst_element_get_static_pad (parser, "sink");
   gst_pad_add_probe (pad, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, parse_hide_dolby,
-      self->conv, NULL);
-  gst_element_add_pad (GST_ELEMENT (self), gst_ghost_pad_new_from_template ("sink", pad,
-          gst_static_pad_template_get (&parse_sink_template)));
+      conv, NULL);
+  gst_element_add_pad (GST_ELEMENT (bin), gst_ghost_pad_new_from_template ("sink", pad,
+          gst_static_pad_template_get (sink_template)));
   gst_object_unref (pad);
-  gst_element_add_pad (GST_ELEMENT (self), gst_ghost_pad_new_from_template ("src",
-          self->conv->src, gst_static_pad_template_get (&parse_src_template)));
+  gst_element_add_pad (GST_ELEMENT (bin), gst_ghost_pad_new_from_template ("src",
+          conv->src, gst_static_pad_template_get (&parse_src_template)));
+  return conv;
+}
+
+static void
+dovi_fel_parse_init (DoviFelParse * self)
+{
+  self->conv = parse_setup (GST_BIN (self), &parse_sink_template, DV_PROFILE_7);
 }
 
 static void
@@ -933,15 +966,104 @@ dovi_fel_parse_class_init (DoviFelParseClass * klass)
       "dts_restore_plus contributors");
 }
 
+/* Only the modern payload has the profile 4 factory. The C1/G1
+ * build uses the older GStreamer headers and keeps its existing factory. */
+#if GST_CHECK_VERSION(1, 20, 0)
+#ifndef DOVIFEL_PROFILES
+#define DOVIFEL_PROFILES "/run/dts25/fel-profiles"
+#endif
+
+/* The boot script selects exactly the factories being scanned. Keep standalone
+ * and older profile 7-only hooks compatible when there is no selection file. */
+static void
+dovifel_profiles (gboolean *p7, gboolean *p4)
+{
+  gchar *selection = NULL;
+  *p7 = TRUE;
+  *p4 = FALSE;
+  if (g_file_get_contents (DOVIFEL_PROFILES, &selection, NULL, NULL)) {
+    g_strstrip (selection);
+    *p7 = !g_strcmp0 (selection, "7") || !g_strcmp0 (selection, "4 7");
+    *p4 = !g_strcmp0 (selection, "4") || !g_strcmp0 (selection, "4 7");
+  }
+  g_free (selection);
+}
+
+typedef struct {
+  GstBin parent;
+} DoviP4FelParse;
+
+typedef struct {
+  GstBinClass parent;
+} DoviP4FelParseClass;
+
+static GType dovi_p4_fel_parse_get_type (void);
+G_DEFINE_TYPE (DoviP4FelParse, dovi_p4_fel_parse, GST_TYPE_BIN)
+
+static GstStaticPadTemplate p4_parse_sink_template = GST_STATIC_PAD_TEMPLATE ("sink",
+    GST_PAD_SINK, GST_PAD_ALWAYS,
+    GST_STATIC_CAPS ("video/x-h265, dolby-vision = (boolean) true, "
+        "dolby-vision-profile = (int) 4"));
+
+static void
+dovi_p4_fel_parse_init (DoviP4FelParse * self)
+{
+  parse_setup (GST_BIN (self), &p4_parse_sink_template, DV_PROFILE_4);
+}
+
+static void
+dovi_p4_fel_parse_class_init (DoviP4FelParseClass * klass)
+{
+  GstElementClass *element = GST_ELEMENT_CLASS (klass);
+
+  gst_element_class_add_static_pad_template (element, &p4_parse_sink_template);
+  gst_element_class_add_static_pad_template (element, &parse_src_template);
+  gst_element_class_set_static_metadata (element, "Dolby Vision profile 4 FEL parser",
+      "Codec/Parser/Converter/Video",
+      "h265parse for Dolby Vision profile 4 with its full enhancement layer",
+      "dts_restore_plus contributors");
+}
+
+/* The switch regenerates the registry and retires idle players, like FEL. */
+static gboolean
+dovifel_register_p4 (GstPlugin * plugin)
+{
+  return !dovifel_webos26 () || gst_element_register (plugin, "dovip4felparse", GST_RANK_SECONDARY + 13,
+          dovi_p4_fel_parse_get_type ());
+}
+#endif
+
+/* Old boot hooks inspect dovifelparse and old qtdemux checks its rank. Keep
+ * that name below h265parse so the profile-specific factory wins autoplugging. */
+static gboolean
+dovifel_register_p7 (GstPlugin * plugin)
+{
+  return gst_element_register (plugin, "dovip7felparse", GST_RANK_SECONDARY + 12,
+          dovi_fel_parse_get_type ()) &&
+      gst_element_register (plugin, "dovifelparse", GST_RANK_MARGINAL,
+          dovi_fel_parse_get_type ());
+}
+
 static gboolean
 plugin_init (GstPlugin * plugin)
 {
+  gboolean p7 = TRUE;
+#if GST_CHECK_VERSION(1, 20, 0)
+  gboolean p4;
+  dovifel_profiles (&p7, &p4);
+#endif
   GST_DEBUG_CATEGORY_INIT (dovifel_debug, "dovifel", 0, "Dolby Vision FEL");
   /* Above h265parse (128), and its caps are profile 7 only. */
-  return gst_element_register (plugin, "dovifelparse", GST_RANK_SECONDARY + 12,
-      dovi_fel_parse_get_type ());
+  if (p7 && !dovifel_register_p7 (plugin))
+    return FALSE;
+#if GST_CHECK_VERSION(1, 20, 0)
+  /* An unsuccessful profile 4 registration must not take profile 7 with it. */
+  if (p4 && !dovifel_register_p4 (plugin))
+    GST_WARNING ("profile 4 FEL factory could not be registered");
+#endif
+  return TRUE;
 }
 
 GST_PLUGIN_DEFINE (GST_VERSION_MAJOR, GST_VERSION_MINOR, dovifel,
-    "Dolby Vision profile 7 with its full enhancement layer", plugin_init, VERSION,
+    "Dolby Vision with its full enhancement layer", plugin_init, VERSION,
     "LGPL", GST_PACKAGE_NAME, GST_PACKAGE_ORIGIN)

@@ -168,12 +168,14 @@ var C1_RPU_LIB      = "/usr/lib/librpu_m.so";
 var C1_RPU_SHA256   = "2c1217c42728590168f3a29a3e9f95ed382d482423827552f1b6401bb8a738b3|" +
                       "cab0dde09816ce2f7d77b8a141b843460d63aa6ea29b3c6682f8d948fc4280e2";
 /* C1/G1 Full Dolby Vision (FEL), an experimental opt-in: a webOS 6 build of webOS 25's
- * dovifelparse. Staged only while the marker is there, in a directory of its own that both
+ * dovip7felparse. Staged only while the marker is there, in a directory of its own that both
  * boot scripts add to their scans. It needs what the P7 wrapper needs, and the video decoder
  * firmware it was checked with: how that one hands out its picture buffers decides whether a
  * film plays or stands still. */
 var C1_FEL          = CX_STATE + "/fel";
-var C1_FEL_FLAG     = "$DTS_HOME/dtsc1/dv-fel";
+var C1_FEL_FLAG     = "$DTS_HOME/dtsc1/dv-p7-fel";
+var C1_FEL_LEGACY_FLAG = "$DTS_HOME/dtsc1/dv-fel";
+var C1_FEL_WANTED = '{ [ -f "' + C1_FEL_FLAG + '" ] || [ -f "' + C1_FEL_LEGACY_FLAG + '" ]; }';
 var C1_VDEC         = "/lib/firmware/vdec.bin";
 var C1_VDEC_SHA256  = "25564df13b361250283c123934c08dcc1f300c9d2774b73d8bd0b6e5e246cc3b";   // 03.53.45
 /* C1/G1 and CX faster HTTPS films, an experimental opt-in: LG's player decrypts https:// with a libnettle
@@ -321,6 +323,8 @@ module.exports = {
   C1_RPU_SHA256: C1_RPU_SHA256,
   C1_FEL: C1_FEL,
   C1_FEL_FLAG: C1_FEL_FLAG,
+  C1_FEL_LEGACY_FLAG: C1_FEL_LEGACY_FLAG,
+  C1_FEL_WANTED: C1_FEL_WANTED,
   C1_VDEC: C1_VDEC,
   C1_VDEC_SHA256: C1_VDEC_SHA256,
   C1_HTTPS: C1_HTTPS,

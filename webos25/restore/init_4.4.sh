@@ -456,7 +456,7 @@ if [ -n "$REG_LIVE" ] && [ -f "$REG_LIVE" ]; then
     fi
     # FEL is the most optional part: DTS and Profile 7 never depend on it.
     [ -n "$FEL" ] || break
-    [ -s "$REG_TMP.c1" ] && hd44_listed dtsdec && hd44_listed dovip7parse && hd44_listed dovifelparse && break
+    [ -s "$REG_TMP.c1" ] && hd44_listed dtsdec && hd44_listed dovip7parse && { hd44_listed dovip7felparse || hd44_listed dovifelparse; } && break
     FEL=
     hd44_log "FEL off: the registry failed with it; rescanning without it"
     rm -f "$REG_TMP.c1"

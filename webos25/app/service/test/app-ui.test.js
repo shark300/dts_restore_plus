@@ -551,40 +551,55 @@ test("Full-frame Dolby Vision: shown where the Dolby Vision parser runs, off by 
 });
 
 test("Full Dolby Vision (FEL): offered with its prerequisites, per-model text, states and conflicts", async function () {
-  var s = Object.assign(fx("w25-c5"), { dvFelAvailable: true, model: "OLED77C51LA.DEUQLJP" });
+  var s = Object.assign(fx("w25-c5"), { dvP7FelAvailable: true, model: "OLED77C51LA.DEUQLJP" });
   var page = await render(s);
-  assert.strictEqual(page.els.cardDvFel.hidden, false);
-  assert.strictEqual(page.els.dvFel.attrs["aria-checked"], "false");
-  assert.strictEqual(page.els.sDvFel.textContent, "Off");
-  assert.strictEqual(page.els.sDvFelDesc.textContent, "For profile 7 films. Adds the detail and brightness of the second layer. Works on a C5.");
-  await click(page, "dvFel");
-  assert.deepStrictEqual(serviceCalls(page), ['setDvFel {"enabled":true}']);
+  assert.strictEqual(page.els.cardDvP7Fel.hidden, false);
+  assert.strictEqual(page.els.dvP7Fel.attrs["aria-checked"], "false");
+  assert.strictEqual(page.els.sDvP7Fel.textContent, "Off");
+  assert.strictEqual(page.els.sDvP7FelDesc.textContent, "For profile 7 films. Adds the detail and brightness of the second layer. Works on a C5.");
+  await click(page, "dvP7Fel");
+  assert.deepStrictEqual(serviceCalls(page), ['setDvP7Fel {"enabled":true}']);
   async function els(over) { return (await render(Object.assign({}, s, over))).els; }
-  assert.match((await els({ model: "OLED65G54LW" })).sDvFelDesc.textContent, /Not tested on this TV yet\.$/);
-  assert.match((await els({ model: "OLED65G48LW", webosVersion: "11.2.0" })).sDvFelDesc.textContent, /Works on a C2, C4, G2, G3 and G4\.$/);
-  assert.match((await els({ model: "OLED65G23LA", webosVersion: "11.2.0" })).sDvFelDesc.textContent, /Works on a C2, C4, G2, G3 and G4\.$/);
-  assert.match((await els({ model: "OLED55C2PSA", webosVersion: "10.3.1" })).sDvFelDesc.textContent, /Works on a C2, C4, G2, G3 and G4\.$/);
-  var on = { dvFelRequested: true, dvFelReady: true };
-  assert.strictEqual((await els(on)).sDvFel.textContent, "On");
-  assert.strictEqual((await els({ dvFelRequested: true })).sDvFel.textContent, "On, not registered yet. Use Restart TV in More settings.");
-  assert.strictEqual((await els({ dvFelRequested: true, payloadStale: true })).sDvFel.textContent, "On. It starts after Apply");
-  assert.strictEqual((await els(Object.assign({ payloadStale: true, payloadStaleFiles: ["libgstdovifel.so"] }, on))).sDvFel.textContent, "On. It starts after Apply");
+  assert.match((await els({ model: "OLED65G54LW" })).sDvP7FelDesc.textContent, /Not tested on this TV yet\.$/);
+  assert.match((await els({ model: "OLED65G48LW", webosVersion: "11.2.0" })).sDvP7FelDesc.textContent, /Works on a C2, C4, G2, G3 and G4\.$/);
+  assert.match((await els({ model: "OLED65G23LA", webosVersion: "11.2.0" })).sDvP7FelDesc.textContent, /Works on a C2, C4, G2, G3 and G4\.$/);
+  assert.match((await els({ model: "OLED55C2PSA", webosVersion: "10.3.1" })).sDvP7FelDesc.textContent, /Works on a C2, C4, G2, G3 and G4\.$/);
+  var on = { dvP7FelRequested: true, dvP7FelReady: true };
+  assert.strictEqual((await els(on)).sDvP7Fel.textContent, "On");
+  assert.strictEqual((await els({ dvP7FelRequested: true })).sDvP7Fel.textContent, "On, not registered yet. Use Restart TV in More settings.");
+  assert.strictEqual((await els({ dvP7FelRequested: true, payloadStale: true })).sDvP7Fel.textContent, "On. It starts after Apply");
+  assert.strictEqual((await els(Object.assign({ payloadStale: true, payloadStaleFiles: ["libgstdovifel.so"] }, on))).sDvP7Fel.textContent, "On. It starts after Apply");
   var off = await els({ dvHdr10Requested: true });
-  assert.strictEqual(off.dvFel.disabled, true);
-  assert.strictEqual(off.sDvFel.textContent, "Turn off Play Dolby Vision MKVs as HDR10 first.");
+  assert.strictEqual(off.dvP7Fel.disabled, true);
+  assert.strictEqual(off.sDvP7Fel.textContent, "Turn off Play Dolby Vision MKVs as HDR10 first.");
   var both = await els(Object.assign({ dvHdr10Requested: true }, on));
-  assert.strictEqual(both.dvFel.disabled, false, "can still be turned off");
-  assert.strictEqual(both.sDvFel.textContent, "On, not used while Play Dolby Vision MKVs as HDR10 is on");
+  assert.strictEqual(both.dvP7Fel.disabled, false, "can still be turned off");
+  assert.strictEqual(both.sDvP7Fel.textContent, "On, not used while Play Dolby Vision MKVs as HDR10 is on");
   // Full-frame Dolby Vision works together with it (#124).
-  assert.strictEqual((await els({ dvL5FullRequested: true })).dvFel.disabled, false);
-  assert.strictEqual((await els(Object.assign({ dvL5FullRequested: true }, on))).sDvFel.textContent, "On");
-  assert.strictEqual((await els({ dvFelAvailable: false })).cardDvFel.hidden, true);
-  assert.strictEqual((await els({ dvFelAvailable: false, dvFelRequested: true })).cardDvFel.hidden, false);
+  assert.strictEqual((await els({ dvL5FullRequested: true })).dvP7Fel.disabled, false);
+  assert.strictEqual((await els(Object.assign({ dvL5FullRequested: true }, on))).sDvP7Fel.textContent, "On");
+  assert.strictEqual((await els({ dvP7FelAvailable: false })).cardDvP7Fel.hidden, true);
+  assert.strictEqual((await els({ dvP7FelAvailable: false, dvP7FelRequested: true })).cardDvP7Fel.hidden, false);
   // A C1 shows it greyed out with the reason, and a CX not at all.
   var why = "Only works with TV firmware 03.53.45 so far.";
-  var c1 = (await render(Object.assign(fx("c1-03.21.05"), { dvFelAvailable: false, dvFelRefusal: why }))).els;
-  assert.deepStrictEqual([c1.cardDvFel.hidden, c1.dvFel.disabled, c1.sDvFel.textContent], [false, true, why]);
-  assert.strictEqual((await render(fx("cx"))).els.cardDvFel.hidden, true);
+  var c1 = (await render(Object.assign(fx("c1-03.21.05"), { dvP7FelAvailable: false, dvP7FelRefusal: why }))).els;
+  assert.deepStrictEqual([c1.cardDvP7Fel.hidden, c1.dvP7Fel.disabled, c1.sDvP7Fel.textContent], [false, true, why]);
+  assert.strictEqual((await render(fx("cx"))).els.cardDvP7Fel.hidden, true);
+});
+
+test("profile 4 FEL uses its own switch independently of profile 7 FEL", async function () {
+  var s = Object.assign(fx("w25-c5"), {dvP7FelAvailable: true, dvP4FelAvailable: true, dvP4FelPayload: true});
+  var page = await render(s);
+  assert.strictEqual(page.els.cardDvP4Fel.hidden, false);
+  assert.doesNotMatch(page.els.sDvP4FelDesc.textContent, /short clip/);
+  assert.strictEqual(page.els.dvP4Fel.disabled, false);
+  assert.strictEqual(page.els.sDvP4Fel.textContent, "Off");
+  await click(page, "dvP4Fel");
+  assert.deepStrictEqual(serviceCalls(page), ['setDvP4Fel {"enabled":true}']);
+  page = await render(Object.assign({}, s, {dvP4FelRequested: true}));
+  assert.strictEqual(page.els.dvP4Fel.disabled, false, "can still be turned off");
+  await click(page, "dvP4Fel");
+  assert.deepStrictEqual(serviceCalls(page), ['setDvP4Fel {"enabled":false}']);
 });
 
 test("Smoother films over HTTPS: a C1 or CX with DTS on sees it, off by default, greyed out with the reason", async function () {
@@ -1247,20 +1262,20 @@ test("an app update is finished by itself when the app opens", async function ()
 
 test("an update that could not be finished keeps Apply, and turning a switch on tries it again first", async function () {
   var status = Object.assign({}, fx("w25-c5"), { payloadStale: true, payloadStaleFiles: ["libgstdovifel.so"], updateWaiting: true,
-    dvFelAvailable: true, dvFelRequested: false });
+    dvP7FelAvailable: true, dvP7FelRequested: false });
   var no = { returnValue: false, errorText: "No room" };
   var mock = { finishUpdate: [no, no, { returnValue: true, finished: true }] };
   var page = await render(status, [], { answers: mock });
   assert.deepStrictEqual(heroOf(page), { state: "refresh", title: "One more step to finish the update", buttons: ["btnEnable", "btnDisable"] });
   assert.strictEqual(page.els.toast.textContent, "The update isn't in use yet: No room");
-  await click(page, "dvFel");
+  await click(page, "dvP7Fel");
   assert.deepStrictEqual(serviceCalls(page), ["finishUpdate {}", "finishUpdate {}"], "the switch waits for it");
-  await click(page, "dvFel");
-  assert.deepStrictEqual(serviceCalls(page).slice(2), ["finishUpdate {}", 'setDvFel {"enabled":true}']);
+  await click(page, "dvP7Fel");
+  assert.deepStrictEqual(serviceCalls(page).slice(2), ["finishUpdate {}", 'setDvP7Fel {"enabled":true}']);
   // Turning one off needs no new files.
-  page = await render(Object.assign({}, status, { dvFelRequested: true, dvFelReady: true }), [], { answers: { finishUpdate: no } });
-  await click(page, "dvFel");
-  assert.deepStrictEqual(serviceCalls(page), ["finishUpdate {}", 'setDvFel {"enabled":false}']);
+  page = await render(Object.assign({}, status, { dvP7FelRequested: true, dvP7FelReady: true }), [], { answers: { finishUpdate: no } });
+  await click(page, "dvP7Fel");
+  assert.deepStrictEqual(serviceCalls(page), ["finishUpdate {}", 'setDvP7Fel {"enabled":false}']);
 });
 
 // disableBackHistoryAPI is set, so the TV leaves Back to the app on every screen (#189).

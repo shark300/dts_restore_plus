@@ -610,3 +610,18 @@ On a C5 (33.31.68), bound over the live reader:
     and sound of a TrueHD, a DTS and a profile 8.1 MP4 are the same bytes with both.
   - LG's player plays an MP4 with subtitles, TrueHD, DTS, profile 8.1 and dual-track profile 7
     with FEL, the longer ones also after a skip. The screen was off.
+
+P7 FEL factory rename (libgstisomp4.so, 2027-01-02)
+---------------------------------------------------
+The dual-track profile 7 MP4 reader now looks up dovip7felparse first, with
+fallback to the legacy dovifelparse factory only when the new factory is
+absent. An explicitly disabled canonical factory remains disabled.
+Only libgstisomp4.so changed; the other four files rebuilt byte-identical.
+
+  sha256   : be53f6c9ee7e42545851bb866ae88250b15c14ffd17e3d64312bcd404f5d6b88
+  size     : 635632 bytes
+  ABI      : ELF32 ARM EABI5 soft-float, e_flags 0x05000200, max GLIBC_2.7
+
+CI build: https://github.com/shark300/dts_restore_plus/actions/runs/53325186353
+Source commit: ac94570d2648236332598658800800147f95276a
+Live TV validation of this rebuilt binary is pending.
