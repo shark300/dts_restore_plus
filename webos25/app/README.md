@@ -886,8 +886,7 @@ The boot-script side is `restore/init_dts25.sh`.
   `dts25/dv-p4-fel` and rescans the registry through the installed boot script. The modern
   FEL plugin registers `dovip4felparse` only with this marker and the new decoder. Status
   checks the live registry rather than just the choice. No profile 4 factory on C1/G1;
-  the profile 7 switch and parser retain their existing behaviour. The colours are
-  approximate, and only a short lab sample has played on a C4. See
+  the profile 7 switch and parser retain their existing behaviour. See
   [Dolby Vision profile 4 FEL](../README.md#dolby-vision-profile-4-fel-experimental).
 - **DTS as Dolby Digital Plus 5.1** (experimental): a switch on a Realtek webOS 5 TV, shown while DTS is on and
   where the TV loads the converter. It calls `setDtsEac3`, which writes `installed/dtsc1/eac3` and

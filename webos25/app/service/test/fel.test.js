@@ -442,7 +442,7 @@ test("a CX status has no FEL fields", async function (t) {
 
 test("the switch on a C1: shown with DTS on, locked with the reason, and never locked while on", function () {
   var V = require("../../js/view.js");
-  function view(over) { return V.dvFelView(Object.assign({profile: C1, model: "OLED55C16LA", hookInstalled: true, dvFelAvailable: true, dvFelRefusal: ""}, over || {})); }
+  function view(over) { return V.dvP7FelView(Object.assign({profile: C1, model: "OLED55C16LA", hookInstalled: true, dvFelAvailable: true, dvFelRefusal: ""}, over || {})); }
   var v = view();
   assert.deepEqual([v.show, v.checked, v.disabled, v.text], [true, false, false, "Off"]);
   assert.match(v.desc, /Two C1s have played part of a film, no whole film yet\.$/);

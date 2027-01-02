@@ -202,11 +202,11 @@ function renderStatus(s) {
   setSwitch("dvHdr10", dvHdr10.checked, !dvHdr10.show);
   setSwitchState("sDvHdr10", dvHdr10.text, dvHdr10.cls);
   // Full Dolby Vision: the second layer of profile 7 films.
-  var dvFel = V.dvFelView(s);
-  $("cardDvFel").hidden = !dvFel.show;
-  setSwitch("dvFel", dvFel.checked, !dvFel.show || dvFel.disabled);
-  if (dvFel.show) $("sDvFelDesc").textContent = dvFel.desc;
-  setSwitchState("sDvFel", dvFel.text, dvFel.cls, dvFel.note);
+  var dvP7Fel = V.dvP7FelView(s);
+  $("cardDvP7Fel").hidden = !dvP7Fel.show;
+  setSwitch("dvP7Fel", dvP7Fel.checked, !dvP7Fel.show || dvP7Fel.disabled);
+  if (dvP7Fel.show) $("sDvP7FelDesc").textContent = dvP7Fel.desc;
+  setSwitchState("sDvP7Fel", dvP7Fel.text, dvP7Fel.cls, dvP7Fel.note);
   var dvP4Fel = V.dvP4FelView(s);
   $("cardDvP4Fel").hidden = !dvP4Fel.show;
   setSwitch("dvP4Fel", dvP4Fel.checked, !dvP4Fel.show || dvP4Fel.disabled);

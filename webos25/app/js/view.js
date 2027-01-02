@@ -573,7 +573,7 @@
   /** More settings: Full Dolby Vision (FEL). Offered where the service found every prerequisite,
    * and while it is on so it can be turned off. Play Dolby Vision MKVs as HDR10 rules it out.
    * A C1 with DTS on also sees why it isn't offered there. */
-  function dvFelView(s) {
+  function dvP7FelView(s) {
     var c1 = kind(s) === "c1";
     var on = s.dvFelRequested === true;
     var ready = s.dvFelReady === true;
@@ -606,7 +606,7 @@
     return lock({
       show: kind(s) === "w25" && (s.dvP4FelAvailable === true || on),
       checked: on,
-      desc: "For profile 4 FEL films. Approximate colours; only a short clip has played on a C4 so far.",
+      desc: "For profile 4 FEL films. Colours are approximate.",
       text: !on ? (s.dvP4FelReady ? "Off, still registered. Use Restart TV in More settings." : "Off")
         : prerequisite ? "On, not used. " + prerequisite
         : s.dvP4FelReady ? "On" : "On, not registered yet. Use Restart TV in More settings.",
@@ -1248,7 +1248,7 @@
     volumeView: volumeView,
     dvL5FullView: dvL5FullView,
     dvHdr10View: dvHdr10View,
-    dvFelView: dvFelView,
+    dvP7FelView: dvP7FelView,
     dvP4FelView: dvP4FelView,
     httpsFastView: httpsFastView,
     mkvFixView: mkvFixView,
