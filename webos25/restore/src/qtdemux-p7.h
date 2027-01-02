@@ -76,7 +76,9 @@ qt_p7_select (GstQTDemux * demux)
   if (!base || !extra)
     return;
   /* With the opt-in off, leave the two tracks to LG's compositor. */
-  fel = gst_element_factory_find ("dovifelparse");
+  fel = gst_element_factory_find ("dovip7felparse");
+  if (!fel)
+    fel = gst_element_factory_find ("dovifelparse"); /* old FEL payload */
   if (!fel)
     return;
   if (gst_plugin_feature_get_rank (GST_PLUGIN_FEATURE (fel)) < GST_RANK_MARGINAL) {

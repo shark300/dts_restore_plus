@@ -204,7 +204,7 @@ grep 'gstreamer-1.0\|gst_1_0_registry\|gstcool.conf\|device_codec_capability' /p
 # What the media pipeline will load: the live registry, read without updating it.
 REG=/mnt/flash/data/gst_1_0_registry.arm.bin
 live_registry() {
-  for e in dtsdec adecswitch truehdmat avdec_truehd truehddec dtseac3parse; do
+  for e in dtsdec adecswitch truehdmat avdec_truehd truehddec dtseac3parse dovip7felparse dovifelparse; do
     r=$(GST_REGISTRY_1_0=$REG GST_REGISTRY_UPDATE=no GST_REGISTRY_FORK=no gst-inspect-1.0 "$e" 2>/dev/null |
       grep -E '^  (Filename|Rank)' | tr -s ' ' | tr '\n' ' ')
     echo "registry $e: ${r:-absent}"
@@ -269,13 +269,15 @@ echo "hdmi_dts_list=$(cat /run/dts25/hdmi-dts-core 2>/dev/null || echo absent)"
 # DTS as Dolby Digital Plus 5.1 (webOS 5).
 [ "$GST_MM" != 1.14 ] || { [ -e "$C1/eac3" ] && echo "optin_cx_eac3=on" || echo "optin_cx_eac3=off"; }
 # Full Dolby Vision records "off" too, so the file alone does not mean on.
-[ -e "$D/dv-fel" ] && [ "$(cat "$D/dv-fel" 2>/dev/null)" != off ] && echo "optin_dv-fel=on" || echo "optin_dv-fel=off"
+P7_FEL_FLAG=$D/dv-p7-fel
+[ -e "$P7_FEL_FLAG" ] || P7_FEL_FLAG=$D/dv-fel
+[ "$(cat "$P7_FEL_FLAG" 2>/dev/null || echo off)" != off ] && echo "optin_dv-p7-fel=on" || echo "optin_dv-p7-fel=off"
 echo "fel_live=$([ -e /run/dts25/fel ] && echo yes || echo no)"
 # A C1 or G1 has its own switch, and only runs with the video decoder firmware it was checked
 # with. The driver's lite model decides how many picture buffers that decoder adds, and
 # fel_buffers is what the plugin was told.
 if [ "$GST_MM" = 1.16 ]; then
-  [ -e "$C1/dv-fel" ] && echo "optin_c1_dv-fel=on" || echo "optin_c1_dv-fel=off"
+  { [ -f "$C1/dv-p7-fel" ] || [ -f "$C1/dv-fel" ]; } && echo "optin_c1_dv-p7-fel=on" || echo "optin_c1_dv-p7-fel=off"
   echo "p7_live=$([ -e /run/dts25/p7-dv ] && echo yes || echo no)"
   echo "fel_buffers=$(cat /run/dts25/fel 2>/dev/null || echo absent)"
   echo "vdec_lite_model=$(cat /sys/module/fwload_vdec/parameters/vdec_lite_model 2>/dev/null || echo unreadable)"

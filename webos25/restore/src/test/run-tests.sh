@@ -555,7 +555,7 @@ else
 fi
 
 echo
-echo "=== 20. Dolby Vision profile 7 with its full enhancement layer: dovifelparse (Linux, GStreamer with h265parse) ==="
+echo "=== 20. Dolby Vision profile 7 with its full enhancement layer: dovip7felparse (Linux, GStreamer with h265parse) ==="
 $CC -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -Wall -Wextra -Werror -Wno-unused-parameter \
     -Wno-unused-function -o "$WORK/test-felshvc-area" "$HERE/test-felshvc-area.c" -lm
 "$WORK/test-felshvc-area"
@@ -585,9 +585,9 @@ if [ "$(uname -s)" = Linux ] && pkg-config --exists gstreamer-app-1.0 2>/dev/nul
   for SPARE in "none 2" "2 2" "4 4"; do
     rm -f "$WORK/spare"; [ "${SPARE% *}" = none ] || echo "${SPARE% *}" > "$WORK/spare"
     GOT=0; "$WORK/spare-buffers" || GOT=$?
-    [ "$GOT" = "${SPARE#* }" ] || { echo "FAIL  dovifelparse on webOS 6 counts on $GOT spare buffers with ${SPARE% *} in the file"; exit 1; }
+    [ "$GOT" = "${SPARE#* }" ] || { echo "FAIL  dovip7felparse on webOS 6 counts on $GOT spare buffers with ${SPARE% *} in the file"; exit 1; }
   done
-  echo "ok    dovifelparse on webOS 6 reads how many buffers the decoder adds"
+  echo "ok    dovip7felparse on webOS 6 reads how many buffers the decoder adds"
 else
   echo "skip  Linux GStreamer development files required"
 fi

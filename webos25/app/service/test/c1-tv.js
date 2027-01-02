@@ -60,7 +60,7 @@ function c1Tv(t, profile) {
   stub("gst-inspect-1.0", [
     'if [ "${GST_REGISTRY_UPDATE:-}" = no ] && [ -s "$GST_REGISTRY_1_0" ]; then',
     '  case "${1:-}" in',
-    '    dovifelparse) [ "${BAD:-}" != missing ] && grep -q "/' + FEL_SO + '" "$GST_REGISTRY_1_0"; exit $? ;;',
+    '    dovip7felparse|dovifelparse) [ "${BAD:-}" != missing ] && grep -q "/' + FEL_SO + '" "$GST_REGISTRY_1_0"; exit $? ;;',
     '    dovip7parse) grep -q "/libgstdovip7.so" "$GST_REGISTRY_1_0"; exit $? ;;',
     '    souphttpsrc) s=$(grep "/libgstsoup.so" "$GST_REGISTRY_1_0" | head -n 1); case "${BAD_SOUP:-}:$s" in *:|missing:*/https/*) exit 1 ;; esac; exit 0 ;;',
     '    dtsdec) grep -q "/libgstdtsdec.so" "$GST_REGISTRY_1_0"; exit $? ;;',
@@ -92,7 +92,7 @@ function c1Tv(t, profile) {
 
 /* The app on a C1, or on PROFILE: Enable, the switch, Turn off and Remove, with the app's payload. */
 function c1App(t, profile) {
-  var tv = c1Tv(t, profile), flag = INSTALLED + "/dtsc1/dv-fel", plugin = tv.cx + "/" + FEL_SO;
+  var tv = c1Tv(t, profile), flag = INSTALLED + "/dtsc1/dv-p7-fel", plugin = tv.cx + "/" + FEL_SO;
   ["libgstdtsdec.so", "libgstdovip7.so", "libgstmatroska.so", "libgstdovifel.so", "libgstsoup.so", "libnettle-fast.so"].forEach(function (f) { tv.write(tv.app + "/c1/" + f, f); });
   tv.write(tv.app + "/cx/libgstlibav.so", "libav");
   tv.fel = function () { return {flag: tv.has(flag), plugin: tv.has(plugin), live: tv.has("run/dts25/fel")}; };

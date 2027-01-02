@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later
  * gstdovifel.c -- Dolby Vision profile 7 with its full enhancement layer (FEL).
  *
- * dovifelparse takes the place of h265parse for profile 7 streams only. It is a
+ * dovip7felparse takes the place of h265parse for profile 7 streams only. It is a
  * bin: LG's h265parse, then dovifelconv, which turns the film into two-layer
  * HEVC that the TV's decoder adds up itself (felshvc.h).
  *
@@ -840,7 +840,7 @@ dovi_fel_conv_class_init (DoviFelConvClass * klass)
       "dts_restore_plus contributors");
 }
 
-/* --------------------------------------------------------------- dovifelparse */
+/* --------------------------------------------------------------- dovip7felparse */
 
 typedef struct {
   GstBin parent;
@@ -933,13 +933,23 @@ dovi_fel_parse_class_init (DoviFelParseClass * klass)
       "dts_restore_plus contributors");
 }
 
+/* Old boot hooks inspect dovifelparse and old qtdemux checks its rank. Keep
+ * that name below h265parse so the profile-specific factory wins autoplugging. */
+static gboolean
+dovifel_register_p7 (GstPlugin * plugin)
+{
+  return gst_element_register (plugin, "dovip7felparse", GST_RANK_SECONDARY + 12,
+          dovi_fel_parse_get_type ()) &&
+      gst_element_register (plugin, "dovifelparse", GST_RANK_MARGINAL,
+          dovi_fel_parse_get_type ());
+}
+
 static gboolean
 plugin_init (GstPlugin * plugin)
 {
   GST_DEBUG_CATEGORY_INIT (dovifel_debug, "dovifel", 0, "Dolby Vision FEL");
   /* Above h265parse (128), and its caps are profile 7 only. */
-  return gst_element_register (plugin, "dovifelparse", GST_RANK_SECONDARY + 12,
-      dovi_fel_parse_get_type ());
+  return dovifel_register_p7 (plugin);
 }
 
 GST_PLUGIN_DEFINE (GST_VERSION_MAJOR, GST_VERSION_MINOR, dovifel,

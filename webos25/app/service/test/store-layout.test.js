@@ -338,7 +338,10 @@ test("Apply moves an older install with every setting, and the old folders go", 
   working(v, NEW);
   SETTINGS.forEach(function (f) {
     if (f === "stock.fp") assert.match(v.read(NEW + "/dts25/" + f), /^forced=0$/m);
-    else assert.equal(v.read(NEW + "/dts25/" + f), f === "dv-fel" ? "on\n" : "mine " + f, f);
+    else if (f === "dv-fel") {
+      assert.equal(v.read(NEW + "/dts25/dv-p7-fel"), "on\n");
+      assert.equal(v.has(NEW + "/dts25/dv-fel"), false);
+    } else assert.equal(v.read(NEW + "/dts25/" + f), "mine " + f, f);
   });
   assert.equal(v.read(NEW + "/truehd/gain.conf"), "mine truehd");
   assert.equal(v.read(NEW + DTSX), "new-libearcdtsx.so", "the hook that looks beside itself for earc-mat");

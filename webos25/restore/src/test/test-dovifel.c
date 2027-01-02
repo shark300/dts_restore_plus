@@ -170,7 +170,7 @@ static Player *
 player_with_rate (gint num, gint denom)
 {
   Player *player = g_new0 (Player, 1);
-  GstElement *parse = gst_element_factory_make ("dovifelparse", NULL);
+  GstElement *parse = gst_element_factory_make ("dovip7felparse", NULL);
   GstCaps *caps = gst_caps_from_string ("video/x-h265, stream-format=byte-stream, alignment=au, "
       "width=3840, height=2160, dolby-vision=(boolean)true, dolby-vision-profile=7");
   GstPad *pad;
@@ -534,6 +534,18 @@ buffer_pressure (void)
   gst_object_unref (self);
 }
 
+static void
+check_p7_alias (gboolean wanted)
+{
+  GstElementFactory *legacy = gst_element_factory_find ("dovifelparse");
+  CHECK ((legacy != NULL) == wanted, "legacy profile 7 alias matches selection");
+  if (legacy) {
+    CHECK (gst_plugin_feature_get_rank (GST_PLUGIN_FEATURE (legacy)) == GST_RANK_MARGINAL,
+        "legacy alias has lower rank than the profile 7 factory");
+    gst_object_unref (legacy);
+  }
+}
+
 int
 main (int argc, char **argv)
 {
@@ -547,7 +559,8 @@ main (int argc, char **argv)
   if (argc < 3)
     return 2;
   gst_init (NULL, NULL);
-  plugin_init (NULL);
+  CHECK (plugin_init (NULL), "register profile 7 factory");
+  check_p7_alias (TRUE);
 #ifdef DECODER_NEW               /* the form follows the TV's decoder, not its webOS version */
   CHECK (dovifel_decoder_is_new () == DECODER_NEW && dovifel_webos26 () == DECODER_NEW,
       "the TV has the %s decoder", DECODER_NEW ? "new" : "old");

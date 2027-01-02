@@ -863,8 +863,8 @@ The boot-script side is `restore/init_dts25.sh`.
   nothing changes. Right after an app update the staged reader is still the old one, which
   ignores the flag, so until Apply the switch says it starts after Apply. Issue #104.
 - **Full Dolby Vision (FEL)** (experimental): a switch on webOS 25, shown where the Dolby
-  Vision parser runs and while it is on. It calls `setDvFel`, which writes `on` or `off` to
-  `dts25/dv-fel` and runs the boot script: that registers `libgstdovifel.so` from
+  Vision parser runs and while it is on. It calls `setDvP7Fel`, which writes `on` or `off` to
+  `dts25/dv-p7-fel` and runs the boot script: that registers `libgstdovifel.so` from
   `/run/dts25/home/fel25/`, or takes it out again. `/run/dts25/fel` marks it live. Any
   failure with it in the registry scan is retried without it, so sound never depends on it.
   LG's waiting player is retired after a change, so it counts from the next video.
@@ -873,7 +873,7 @@ The boot-script side is `restore/init_dts25.sh`.
   With the switch on, the MP4 reader joins the two tracks of a dual-track profile 7
   video before the FEL parser sees it. See
   [Dolby Vision profile 7](../README.md#dolby-vision-profile-7-mkv-mp4-and-m2ts).
-  On a C1, A1 or G1 the same switch writes `installed/dtsc1/dv-fel` and stages
+  On a C1, A1 or G1 the same switch writes `installed/dtsc1/dv-p7-fel` and stages
   `payload/c1/libgstdovifel.so` in `installed/cx/fel/`. The boot script
   (`cxInitScriptBody` in `service/lib/cx-shell.js`, and `init_dts.sh` for the root installer) uses it
   only beside the profile 7 parser and with the `vdec.bin` of firmware 03.53.45, and retries the
@@ -881,6 +881,15 @@ The boot-script side is `restore/init_dts25.sh`.
   `/run/dts25/fel`, 4 with the driver's `vdec_lite_model` at N and otherwise 2, and the plugin
   reads it there. `init_4.4.sh` keeps the plugin in its own registry while that file exists. The switch is
   shown while DTS is on, and greyed out with the reason where it can't work.
+  Apply migrates the old `dv-fel` choice to `dv-p7-fel` without changing whether FEL is on.
+  Until then, status and the new boot script read the old choice if the new one is absent.
+  On webOS 25 a switch change also keeps the legacy marker in sync if the installed boot
+  script is still old. `setDvFel` and the old status fields are compatibility aliases.
+  The P7 GStreamer factory is `dovip7felparse`; the old `dovifelparse` name remains a
+  lower-ranked alias for installed legacy hooks and demuxers. The P7 live marker stays
+  at `/run/dts25/fel` for compatibility.
+  This supports upgrades from older releases; reverting to an older release after Apply
+  may require setting Full Dolby Vision again in that release.
 - **DTS as Dolby Digital Plus 5.1** (experimental): a switch on a Realtek webOS 5 TV, shown while DTS is on and
   where the TV loads the converter. It calls `setDtsEac3`, which writes `installed/dtsc1/eac3` and
   stages the converter in `installed/cx/eac3/`. The boot script adds that folder to the registry

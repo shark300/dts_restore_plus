@@ -14,7 +14,7 @@ var PAYLOAD_CX = require("./constants").PAYLOAD_CX;
 var PAYLOAD_CX_DTS = require("./constants").PAYLOAD_CX_DTS;
 var PAYLOAD_CX_THD = require("./constants").PAYLOAD_CX_THD;
 var PAYLOAD_CX_EAC3 = require("./constants").PAYLOAD_CX_EAC3;
-var W25_FEL_LIVE = require("./constants").W25_FEL_LIVE;
+var W25_FEL_P7_LIVE = require("./constants").W25_FEL_P7_LIVE;
 var W25_P7_DV = require("./constants").W25_P7_DV;
 var C1_DOVIP7 = require("./cx-constants").C1_DOVIP7;
 var C1_LITE_MODEL = require("./cx-constants").C1_LITE_MODEL;
@@ -22,6 +22,8 @@ var C1_DOVIP7_RANK = require("./cx-constants").C1_DOVIP7_RANK;
 var C1_DTSDEC_RANK = require("./cx-constants").C1_DTSDEC_RANK;
 var C1_FEL = require("./cx-constants").C1_FEL;
 var C1_FEL_FLAG = require("./cx-constants").C1_FEL_FLAG;
+var C1_FEL_LEGACY_FLAG = require("./cx-constants").C1_FEL_LEGACY_FLAG;
+var C1_FEL_WANTED = require("./cx-constants").C1_FEL_WANTED;
 var C1_HTTPS = require("./cx-constants").C1_HTTPS;
 var C1_HTTPS_FLAG = require("./cx-constants").C1_HTTPS_FLAG;
 var C1_HTTPS_RUN = require("./cx-constants").C1_HTTPS_RUN;
@@ -162,12 +164,12 @@ function cxInitScriptBody() {
     "# C1/G1 Full Dolby Vision (FEL), experimental: the app stages the plugin while its switch",
     "# is on. It takes the P7 wrapper's place (its rank is built in), so it needs that one, and",
     "# the video decoder firmware it was checked with (03.53.45).",
-    'FEL_LIVE=' + W25_FEL_LIVE,
-    'FEL="" FEL_WHY=""',
+    'FEL_P7_LIVE=' + W25_FEL_P7_LIVE,
+    'FEL="" FEL_P7_WHY=""',
     'if [ -f "' + C1_FEL + '/libgstdovifel.so" ]; then',
     '  vdec_sha=$(sha256sum "' + C1_VDEC + '" 2>/dev/null)',
-    '  if [ -z "$DOVIP7" ]; then FEL_WHY="the P7 parser is not in use"',
-    '  elif [ "${vdec_sha%% *}" != ' + C1_VDEC_SHA256 + ' ]; then FEL_WHY="unrecognized vdec.bin (${vdec_sha%% *})"',
+    '  if [ -z "$DOVIP7" ]; then FEL_P7_WHY="the P7 parser is not in use"',
+    '  elif [ "${vdec_sha%% *}" != ' + C1_VDEC_SHA256 + ' ]; then FEL_P7_WHY="unrecognized vdec.bin (${vdec_sha%% *})"',
     '  else FEL="' + C1_FEL + '"; fi',
     'fi',
     "# C1/G1 and CX faster HTTPS films, experimental: the app stages both files while its switch",
@@ -238,9 +240,9 @@ function cxInitScriptBody() {
     '      fi',
     "      # FEL is the most optional part: DTS and Profile 7 never depend on it.",
     '      [ -n "$FEL" ] || break',
-    '      listed "$GST_REGISTRY_1_0" dovifelparse && listed "$GST_REGISTRY_1_0" dovip7parse && break',
-    '      FEL="" FEL_WHY="the registry failed with it"',
-    '      log "FEL removed: $FEL_WHY; rescanning without it"',
+    '      listed "$GST_REGISTRY_1_0" dovip7felparse && listed "$GST_REGISTRY_1_0" dovip7parse && break',
+    '      FEL="" FEL_P7_WHY="the registry failed with it"',
+    '      log "FEL removed: $FEL_P7_WHY; rescanning without it"',
     '    done',
     '    chmod 644 "$GST_REGISTRY_1_0" 2>/dev/null',
     '    chown :compositor "$GST_REGISTRY_1_0" 2>/dev/null',
@@ -305,16 +307,16 @@ function cxInitScriptBody() {
     'else',
     '  rm -f "$P7_DV"',
     'fi',
-    "#    LG's player isn't root. dovifelparse writes its log from there, and reads how many",
+    "#    LG's player isn't root. dovip7felparse writes its log from there, and reads how many",
     "#    picture buffers LG's video decoder adds: 4, or 2 with the driver's lite model.",
-    'if [ -n "$FEL" ] && [ -f "$P7_DV" ] && listed "$REG" dovifelparse; then',
+    'if [ -n "$FEL" ] && [ -f "$P7_DV" ] && listed "$REG" dovip7felparse; then',
     '  FEL_SPARE=2; [ "$(cat "' + C1_LITE_MODEL + '" 2>/dev/null)" != N ] || FEL_SPARE=4',
-    '  echo "$FEL_SPARE" > "$FEL_LIVE"; : >> "$FEL_LIVE.log"; chmod 666 "$FEL_LIVE.log" 2>/dev/null',
+    '  echo "$FEL_SPARE" > "$FEL_P7_LIVE"; : >> "$FEL_P7_LIVE.log"; chmod 666 "$FEL_P7_LIVE.log" 2>/dev/null',
     '  log "FEL on: profile 7 films use their enhancement layer ($FEL_SPARE spare buffers)"',
     'else',
-    '  rm -f "$FEL_LIVE"',
-    '  [ -z "$FEL" ] || FEL_WHY="it is not in LG\'s registry, or Profile 7 is off"',
-    '  [ -z "$FEL_WHY" ] || log "FEL off: $FEL_WHY"',
+    '  rm -f "$FEL_P7_LIVE"',
+    '  [ -z "$FEL" ] || FEL_P7_WHY="it is not in LG\'s registry, or Profile 7 is off"',
+    '  [ -z "$FEL_P7_WHY" ] || log "FEL off: $FEL_P7_WHY"',
     'fi',
     "#    Our libgstsoup.so notes there, from LG's player, which libnettle it got.",
     'if [ -n "$HTTPS" ] && listed "$REG" souphttpsrc && grep -q "$HTTPS_RUN/libgstsoup.so" "$REG"; then',
@@ -525,7 +527,7 @@ function cxInitScriptWrite() {
  * cx_drop_old deletes the old folders once nothing uses them. The SSH installer's folder
  * (dts_restore) is not ours. Its passthrough choice is in dtsc1 too, and Enable has always
  * taken that over. */
-var CX_SETTINGS = "dtsc1/passthrough dtsc1/passthrough-dd dtsc1/truehd dtsc1/dv-fel dts25/4.4/enabled dts25/4.4/hbr dts25/4.4/ddp-test dts25/4.4/try-untested-libs dts25/passthrough dts25/passthrough-hd";
+var CX_SETTINGS = "dtsc1/passthrough dtsc1/passthrough-dd dtsc1/truehd dtsc1/dv-fel dtsc1/dv-p7-fel dts25/4.4/enabled dts25/4.4/hbr dts25/4.4/ddp-test dts25/4.4/try-untested-libs dts25/passthrough dts25/passthrough-hd";
 var CX_MOVE_FNS = [
   'cx_carry() {',
   '  mkdir -p "$DTS_HOME/dtsc1" "$DTS_HOME/log" || return 1',
@@ -598,7 +600,7 @@ function cxEnable(c1, forced) {
     'if [ -f "' + PAYLOAD_C1 + '/libgstdovip7.so" ] && mkdir -p "' + C1_DOVIP7 + '" && cp -f "' + PAYLOAD_C1 + '/libgstdovip7.so" "' + C1_DOVIP7 + '/"; then log "staged the P7 HEVC wrapper";',
     'else rm -rf "' + C1_DOVIP7 + '"; fi',
     // Only with the experimental Full Dolby Vision switch on. The boot script checks the TV.
-    'if [ -f "' + C1_FEL_FLAG + '" ]; then ' + c1FelStage() + ' || log "WARN: Full Dolby Vision plugin not staged"; fi',
+    'if ' + C1_FEL_WANTED + '; then ' + c1FelStage() + ' || log "WARN: Full Dolby Vision plugin not staged"; fi',
   ] : [
     // A Realtek TV with the passthrough switch on. Checked again: a firmware update may have come in between.
     'if [ -f "' + C1_PT_FLAG + '" ]; then',
@@ -652,6 +654,11 @@ function cxEnable(c1, forced) {
     '  ( ' + cxOffLines().join("\n") + ' )',
     '  cx_fail "LG\'s media plugins could not be replaced, so DTS stays off."',
     'fi',
+    // Only after Apply succeeded: preserve the old choice if moving the files failed.
+    (c1 ? 'if [ -f "' + C1_FEL_LEGACY_FLAG + '" ]; then ' +
+      'if [ -f "' + C1_FEL_FLAG + '" ]; then rm -f "' + C1_FEL_LEGACY_FLAG + '"; ' +
+      'elif [ ! -e "' + C1_FEL_FLAG + '" ]; then mv -f "' + C1_FEL_LEGACY_FLAG + '" "' + C1_FEL_FLAG + '"; else false; fi ' +
+      '|| log "WARN: could not migrate the profile 7 FEL choice"; fi' : ':'),
     (forced ? ': > "' + CX_OPTED_IN + '"; echo VERDICT=forced' : ':'),
     dtsxMoveLines().join("\n"),
     'rm -rf "${DTS_HOME:?}/cx.old"; cx_drop_old',
@@ -716,7 +723,7 @@ function cxOffLines() {
     lines.push('cx_umount "' + dst + '"');
   });
   lines.push('cx_umount "' + GSTCOOL + '"');
-  lines.push('rm -f "' + GSTCOOL_TMP + '" "' + W25_P7_DV + '" "' + W25_FEL_LIVE + '" "' + C1_HTTPS_LIVE + '" 2>/dev/null');
+  lines.push('rm -f "' + GSTCOOL_TMP + '" "' + W25_P7_DV + '" "' + W25_FEL_P7_LIVE + '" "' + C1_HTTPS_LIVE + '" 2>/dev/null');
   // Every registry bind of ours on the baked path: init_4.4.sh's is bound over the boot
   // script's. The top bind is looked at, not /proc/mounts as cx_umount does: on a CX the
   // baked path goes through a symlink, the mounts list the real one, and both binds stayed.
@@ -835,22 +842,22 @@ function c1FelStage() {
   return '{ rm -rf "' + C1_FEL + '"; mkdir -p "' + C1_FEL + '" && cp -f "' + PAYLOAD_C1 + '/libgstdovifel.so" "' + C1_FEL + '/" && log "staged the Full Dolby Vision plugin" || { rm -rf "' + C1_FEL + '"; false; }; }';
 }
 
-/** Sets FEL_NO to why Full Dolby Vision can't work on this C1, or to nothing. Asked before the
+/** Sets FEL_P7_NO to why Full Dolby Vision can't work on this C1, or to nothing. Asked before the
  *  switch is offered and again when it is pressed. The Profile 7 marker covers librpu_m.so. */
 function c1FelPrereq() {
   return [
     CX_DIRS_NOW,
     'VDEC_SHA=$(sha256sum "' + C1_VDEC + '" 2>/dev/null)',
-    'FEL_NO=""',
-    'if [ ! -s "' + PAYLOAD_C1 + '/libgstdovifel.so" ]; then FEL_NO="The app is incomplete. Install it again."',
-    'elif [ "${VDEC_SHA%% *}" != ' + C1_VDEC_SHA256 + ' ]; then FEL_NO="Only works with TV firmware 03.53.45 so far."',
-    'elif [ ! -f "' + W25_P7_DV + '" ]; then FEL_NO="Profile 7 films don\'t play as Dolby Vision right now. Turn DTS off and on again first."; fi'
+    'FEL_P7_NO=""',
+    'if [ ! -s "' + PAYLOAD_C1 + '/libgstdovifel.so" ]; then FEL_P7_NO="The app is incomplete. Install it again."',
+    'elif [ "${VDEC_SHA%% *}" != ' + C1_VDEC_SHA256 + ' ]; then FEL_P7_NO="Only works with TV firmware 03.53.45 so far."',
+    'elif [ ! -f "' + W25_P7_DV + '" ]; then FEL_P7_NO="Profile 7 films don\'t play as Dolby Vision right now. Turn DTS off and on again first."; fi'
   ].join("\n");
 }
 
 /** C1 Full Dolby Vision on/off, experimental. The boot script does the rest, as for TrueHD.
  *  Off also works while DTS is off: then there is only the choice to take back. */
-function c1DvFelSteps(on) {
+function c1DvP7FelSteps(on) {
   return [
     cxMoveFirst(true),
     'LOG=' + LOG,
@@ -859,19 +866,20 @@ function c1DvFelSteps(on) {
   ].concat(on ? [
     '[ -n "$HOOKED" ] || { echo "ERROR=Turn on DTS first."; exit 1; }',
     c1FelPrereq(),
-    '[ -z "$FEL_NO" ] || { echo "ERROR=$FEL_NO"; exit 1; }',
+    '[ -z "$FEL_P7_NO" ] || { echo "ERROR=$FEL_P7_NO"; exit 1; }',
     c1FelStage() + ' || { echo "ERROR=The Full Dolby Vision plugin could not be copied."; exit 1; }',
-    'mkdir -p "$(dirname "' + C1_FEL_FLAG + '")" && : > "' + C1_FEL_FLAG + '"'
+    'mkdir -p "$(dirname "' + C1_FEL_FLAG + '")" && : > "' + C1_FEL_FLAG + '" && rm -f "' + C1_FEL_LEGACY_FLAG + '" || { echo "ERROR=The FEL choice could not be saved."; exit 1; }'
   ] : [
-    'rm -f "' + C1_FEL_FLAG + '"',
+    // An old marker must never revive the switch after Off.
+    'rm -f "' + C1_FEL_LEGACY_FLAG + '" "' + C1_FEL_FLAG + '" || { echo "ERROR=The FEL choice could not be removed."; exit 1; }',
     'rm -rf "' + C1_FEL + '"'
   ]).concat([
     'if [ -n "$HOOKED" ]; then'
   ], cxInitScriptWrite(), [
     '  sh "' + CX_INIT_SCRIPT + '" </dev/null',
-    '  echo "FEL_RAN=1"',
+    '  echo "FEL_P7_RAN=1"',
     'fi',
-    c1DvFelProbe(),
+    c1DvP7FelProbe(),
     'exit 0'
   ]).join("\n");
 }
@@ -929,11 +937,11 @@ function c1HttpsProbe() {
 }
 
 /** The same keys as on webOS 25. */
-function c1DvFelProbe() {
+function c1DvP7FelProbe() {
   return [
-    'echo "DV_FEL=$([ -f "' + C1_FEL_FLAG + '" ] && echo 1 || echo 0)"',
-    'echo "DV_FEL_LIVE=$([ -e ' + W25_FEL_LIVE + ' ] && echo 1 || echo 0)"',
-    'echo "FEL_STAGED=$([ -s "' + C1_FEL + '/libgstdovifel.so" ] && echo 1 || echo 0)"'
+    'echo "DV_P7_FEL=$(' + C1_FEL_WANTED + ' && echo 1 || echo 0)"',
+    'echo "DV_P7_FEL_LIVE=$([ -e ' + W25_FEL_P7_LIVE + ' ] && echo 1 || echo 0)"',
+    'echo "FEL_P7_STAGED=$([ -s "' + C1_FEL + '/libgstdovifel.so" ] && echo 1 || echo 0)"'
   ].join("\n");
 }
 
@@ -1052,8 +1060,8 @@ module.exports = {
   cxUninstall: cxUninstall,
   c1TrueHdSteps: c1TrueHdSteps,
   c1TrueHdProbe: c1TrueHdProbe,
-  c1DvFelSteps: c1DvFelSteps,
-  c1DvFelProbe: c1DvFelProbe,
+  c1DvP7FelSteps: c1DvP7FelSteps,
+  c1DvP7FelProbe: c1DvP7FelProbe,
   c1FelPrereq: c1FelPrereq,
   c1HttpsSteps: c1HttpsSteps,
   c1HttpsProbe: c1HttpsProbe,

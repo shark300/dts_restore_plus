@@ -123,7 +123,7 @@ def main():
                 env['GST_PLUGIN_PATH_1_0'] = os.pathsep.join(paths)
                 env['GST_REGISTRY_1_0'] = str(work / f'{mode}-{case}.bin')
                 if case == 'rank zero':
-                    env['GST_PLUGIN_FEATURE_RANK'] = 'dovifelparse:0'
+                    env['GST_PLUGIN_FEATURE_RANK'] = 'dovip7felparse:0'
                 else:
                     env.pop('GST_PLUGIN_FEATURE_RANK', None)
                 data, base, extra, expected = fixture(2 if case == 'short lengths' else 4,

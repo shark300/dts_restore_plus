@@ -85,12 +85,12 @@ fi
 # webOS 6 Full Dolby Vision (FEL): install.sh --fel stages the plugin (experimental). It takes
 # the P7 wrapper's place (its rank is built in), so it needs that one, and the video decoder
 # firmware it was checked with (03.53.45).
-FEL_LIVE=/run/dts25/fel
-FEL="" FEL_WHY=""
+FEL_P7_LIVE=/run/dts25/fel
+FEL="" FEL_P7_WHY=""
 if [ -f "$PAYLOAD_DIR/fel/libgstdovifel.so" ]; then
   vdec_sha=$(sha256sum /lib/firmware/vdec.bin 2>/dev/null)
-  if [ -z "$DOVIP7" ]; then FEL_WHY="the P7 parser is not in use"
-  elif [ "${vdec_sha%% *}" != 25564df13b361250283c123934c08dcc1f300c9d2774b73d8bd0b6e5e246cc3b ]; then FEL_WHY="unrecognized vdec.bin (${vdec_sha%% *})"
+  if [ -z "$DOVIP7" ]; then FEL_P7_WHY="the P7 parser is not in use"
+  elif [ "${vdec_sha%% *}" != 25564df13b361250283c123934c08dcc1f300c9d2774b73d8bd0b6e5e246cc3b ]; then FEL_P7_WHY="unrecognized vdec.bin (${vdec_sha%% *})"
   else FEL="$PAYLOAD_DIR/fel"; fi
 fi
 # Faster HTTPS films: install.sh --https stages both files (experimental), and they are used only
@@ -174,9 +174,9 @@ if [ -n "$REG" ] && [ -f "$REG" ]; then
       fi
       # FEL is the most optional part: DTS and Profile 7 never depend on it.
       [ -n "$FEL" ] || break
-      listed "$GST_REGISTRY_1_0" dovifelparse && listed "$GST_REGISTRY_1_0" dovip7parse && break
-      FEL="" FEL_WHY="the registry failed with it"
-      log "FEL removed: $FEL_WHY; rescanning without it"
+      listed "$GST_REGISTRY_1_0" dovip7felparse && listed "$GST_REGISTRY_1_0" dovip7parse && break
+      FEL="" FEL_P7_WHY="the registry failed with it"
+      log "FEL removed: $FEL_P7_WHY; rescanning without it"
     done
     chmod 644 "$GST_REGISTRY_1_0" 2>/dev/null
     chown :compositor "$GST_REGISTRY_1_0" 2>/dev/null
@@ -244,16 +244,16 @@ if [ "$P7_READY" = 1 ] && grep -q "^dovip7parse=" /tmp/gstcool.conf 2>/dev/null;
 else
   rm -f "$P7_DV"
 fi
-#    LG's player isn't root. dovifelparse writes its log from there, and reads how many
+#    LG's player isn't root. dovip7felparse writes its log from there, and reads how many
 #    picture buffers LG's video decoder adds: 4, or 2 with the driver's lite model.
-if [ -n "$FEL" ] && [ -f "$P7_DV" ] && listed "$REG" dovifelparse; then
+if [ -n "$FEL" ] && [ -f "$P7_DV" ] && listed "$REG" dovip7felparse; then
   FEL_SPARE=2; [ "$(cat /sys/module/fwload_vdec/parameters/vdec_lite_model 2>/dev/null)" != N ] || FEL_SPARE=4
-  echo "$FEL_SPARE" > "$FEL_LIVE"; : >> "$FEL_LIVE.log"; chmod 666 "$FEL_LIVE.log" 2>/dev/null
+  echo "$FEL_SPARE" > "$FEL_P7_LIVE"; : >> "$FEL_P7_LIVE.log"; chmod 666 "$FEL_P7_LIVE.log" 2>/dev/null
   log "FEL on: profile 7 films use their enhancement layer ($FEL_SPARE spare buffers)"
 else
-  rm -f "$FEL_LIVE"
-  [ -z "$FEL" ] || FEL_WHY="it is not in LG's registry, or Profile 7 is off"
-  [ -z "$FEL_WHY" ] || log "FEL off: $FEL_WHY"
+  rm -f "$FEL_P7_LIVE"
+  [ -z "$FEL" ] || FEL_P7_WHY="it is not in LG's registry, or Profile 7 is off"
+  [ -z "$FEL_P7_WHY" ] || log "FEL off: $FEL_P7_WHY"
 fi
 
 #    Our libgstsoup.so notes there, from LG's player, which libnettle it got.

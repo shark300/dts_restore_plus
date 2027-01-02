@@ -358,7 +358,7 @@ test("self-heal puts the app's system settings back when the app is gone", funct
     write(env, opts.env || "");
     var r = sh([
       "HEAL_WHY=gone", "W25_HOME=" + root + "/var/lib/webosbrew", "EIM_ENV=" + path.join(root, "eim.env"), "ARC_ENV=" + env,
-      "FEL_LIVE=" + root + "/fel", "P7_DV=" + root + "/p7", "HDMI_DTS_FLAG=" + root + "/hdmi", "HOOK=" + hook, "APPDTS_FLAG=" + root + "/var/lib/webosbrew/dts25/appdts.enabled",
+      "FEL_P7_LIVE=" + root + "/fel", "P7_DV=" + root + "/p7", "HDMI_DTS_FLAG=" + root + "/hdmi", "HOOK=" + hook, "APPDTS_FLAG=" + root + "/var/lib/webosbrew/dts25/appdts.enabled",
       "w25_log() { :; }", "toast() { :; }", "w25_pt_stop_soft() { :; }", "w25_kmod_stop_soft() { :; }", "w25_drop_binds() { :; }",
       "w25_reg_is_ours() { :; }", "w25_refresh_media_workers() { :; }", initFn("w25_env_ours"),
       "w25_stock_registry() { " + (opts.regFail ? "return 1" : "return 0") + "; }", "w25_wait_boot() { :; }",

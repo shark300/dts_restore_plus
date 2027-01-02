@@ -338,6 +338,23 @@ test("the full report shows what LG's video decoder logged, with its errors and 
   } finally { fs.rmSync(r, {recursive: true, force: true}); }
 });
 
+test("the full report prefers the profile 7 marker to the legacy marker on webOS 25", function () {
+  var r = h.tempDir("dts-report-p7-");
+  var src = fs.readFileSync(path.join(h.ROOT, "webos25/restore/report-tv.sh"), "utf8");
+  var from = src.indexOf("P7_FEL_FLAG="), to = src.indexOf('\necho "fel_live=', from);
+  assert.ok(from !== -1 && to > from);
+  var script = 'D="' + r + '"\n' + src.slice(from, to);
+  var run = function () { return h.sh(script).stdout.trim(); };
+  assert.strictEqual(run(), "optin_dv-p7-fel=off");
+  h.write(path.join(r, "dv-fel"), "on\n");
+  assert.strictEqual(run(), "optin_dv-p7-fel=on");
+  h.write(path.join(r, "dv-p7-fel"), "off\n");
+  assert.strictEqual(run(), "optin_dv-p7-fel=off");
+  h.write(path.join(r, "dv-fel"), "off\n");
+  h.write(path.join(r, "dv-p7-fel"), "on\n");
+  assert.strictEqual(run(), "optin_dv-p7-fel=on");
+});
+
 // The C1 has its own FEL switch, and whether a film can play depends on its decoder's setting.
 test("the full report says for a C1 whether Full Dolby Vision is on, and why not", function () {
   var r = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "dts-report-")));
@@ -358,7 +375,7 @@ test("the full report says for a C1 whether Full Dolby Vision is on, and why not
     h.write(path.join(r, "proc/cpuinfo"), "processor : 0\nFeatures\t: half thumb aes pmull sha1 crc32\n");
     assert.strictEqual(run("1.14"), "nettle_sha256=25564df1\noptin_c1_https=off\nhttps_live=no\nHTTPS log:\ncpu_crypto=aes pmull \nFEL, Profile 7 and HTTPS at boot:\n", "a CX");
     assert.strictEqual(run("1.18"), "", "a C2");
-    assert.match(run("1.16"), /^optin_c1_dv-fel=off\np7_live=no\nfel_buffers=absent\nvdec_lite_model=unreadable\nvdec_bin_sha256=25564df1\nnettle_sha256=25564df1\noptin_c1_https=off\nhttps_live=no\nHTTPS log:\n/m);
+    assert.match(run("1.16"), /^optin_c1_dv-p7-fel=off\np7_live=no\nfel_buffers=absent\nvdec_lite_model=unreadable\nvdec_bin_sha256=25564df1\nnettle_sha256=25564df1\noptin_c1_https=off\nhttps_live=no\nHTTPS log:\n/m);
     h.write(path.join(r, "installed/dtsc1/dv-fel"), "");
     h.write(path.join(r, "installed/cx/fel/libgstdovifel.so"), "fel");
     h.write(path.join(r, "run/dts25/p7-dv"), "");
@@ -375,7 +392,7 @@ test("the full report says for a C1 whether Full Dolby Vision is on, and why not
     h.write(path.join(r, "proc/8/maps"), "a0-b0 r-xp 0 00:0f 1 /usr/lib/libc.so.6\n");
     h.write(path.join(r, "proc/lxvdec/last_created/status"), "3840x2160p23.97\n");
     var out = run("1.16");
-    assert.match(out, /^fel\/libgstdovifel\.so\.md5=0a1b\nhttps\/libgstsoup\.so\.md5=0a1b\noptin_c1_dv-fel=on\np7_live=yes\nfel_buffers=4\nvdec_lite_model=N$/m);
+    assert.match(out, /^fel\/libgstdovifel\.so\.md5=0a1b\nhttps\/libgstsoup\.so\.md5=0a1b\noptin_c1_dv-p7-fel=on\np7_live=yes\nfel_buffers=4\nvdec_lite_model=N$/m);
     assert.match(out, /^optin_c1_https=on\nhttps_live=yes\nHTTPS log:\n7 fast libnettle loaded\nplayer 7: \/run\/dts25\/https\/libnettle\.so\.4 \nplayer 8: \ncpu_crypto=aes pmull $/m);
     assert.match(out, /^FEL, Profile 7 and HTTPS at boot:\n\[dts_restore\] FEL off: unrecognized vdec\.bin \(00\)\n\[dts_restore\] HTTPS on: x\n/m);
     assert.match(out, /^3840x2160p23\.97$/m);

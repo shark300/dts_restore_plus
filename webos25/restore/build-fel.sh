@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# build-fel.sh -- Reproducible cross-build of the `dovifelparse` GStreamer plugin for
+# build-fel.sh -- Reproducible cross-build of the `dovip7felparse` GStreamer plugin for
 # webOS 25 and 26: Dolby Vision profile 7 with its full enhancement layer (FEL).
 #
 # Target ABI (LG C5, firmware 33.31.68, from LG's own libraries): ELF32 ARM, EABI5
@@ -55,7 +55,7 @@ TEE=$!
 trap 'exec >&- 2>&-; wait $TEE' EXIT
 export PKG_CONFIG_LIBDIR=/usr/lib/arm-linux-gnueabi/pkgconfig:/usr/share/pkgconfig
 so=/out/libgstdovifel.so
-echo "=== dovifelparse for webOS 25 and 26 (GStreamer 1.24) ==="
+echo "=== dovip7felparse for webOS 25 and 26 (GStreamer 1.24) ==="
 echo "toolchain: $(arm-linux-gnueabi-gcc --version | head -1)"
 echo "gstreamer headers: $(pkg-config --modversion gstreamer-1.0), glib $(pkg-config --modversion glib-2.0)"
 arm-linux-gnueabi-gcc -march=armv7-a -mfloat-abi=softfp -mfpu=neon -shared -fPIC -O2 -std=gnu11 \
@@ -91,9 +91,12 @@ L=/usr/lib/arm-linux-gnueabi
 mkdir -p /tmp/core && cp "$L"/gstreamer-1.0/libgstcoreelements.so "$L"/gstreamer-1.0/libgstvideoparsersbad.so /tmp/core/
 export QEMU_LD_PREFIX=/usr/arm-linux-gnueabi LD_LIBRARY_PATH=$L:/lib/arm-linux-gnueabi
 export GST_PLUGIN_SYSTEM_PATH=/tmp/core GST_PLUGIN_PATH=/out GST_REGISTRY=/tmp/r.bin GST_REGISTRY_FORK=no G_DEBUG=fatal-criticals
-qemu-arm /tmp/tools/usr/bin/gst-inspect-1.0 dovifelparse > /tmp/i.txt || { echo "ERROR: dovifelparse does not register"; exit 1; }
+qemu-arm /tmp/tools/usr/bin/gst-inspect-1.0 dovip7felparse > /tmp/i.txt || { echo "ERROR: dovip7felparse does not register"; exit 1; }
 grep -E "Rank|Long-name|Klass|Version|dolby-vision" /tmp/i.txt
 grep -q "secondary + 12" /tmp/i.txt && grep -q "dolby-vision-profile: 7" /tmp/i.txt || { echo "ERROR: rank or caps"; exit 1; }
+qemu-arm /tmp/tools/usr/bin/gst-inspect-1.0 dovifelparse > /tmp/i-legacy.txt || { echo "ERROR: legacy P7 alias does not register"; exit 1; }
+grep -q "marginal (64)" /tmp/i-legacy.txt && grep -q "dolby-vision-profile: 7" /tmp/i-legacy.txt || { echo "ERROR: legacy P7 rank or caps"; exit 1; }
+echo "legacy P7 factory: marginal rank, profile 7 caps"
 echo; echo "OK"
 CONTAINER_EOF
 echo "Artifacts in $OUT"

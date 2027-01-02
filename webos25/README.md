@@ -478,7 +478,7 @@ and DTS in MKV are unaffected.
 - **Full Dolby Vision, FEL (opt-in, experimental).** Without it, and in LG's own player, a
   profile 7 film plays its base layer with the Dolby Vision metadata, and the residual in the
   enhancement layer is left out. With the switch on (More settings > Full Dolby Vision (FEL),
-  or `dts25/dv-fel` holding `on` and a new run of the boot script), `libgstdovifel.so` takes
+  or `dts25/dv-p7-fel` holding `on` and a new run of the boot script), `libgstdovifel.so` takes
   over the parsing of profile 7 streams. It repackages both layers as two-layer scalable HEVC
   (SHVC) plus one picture of ours per film frame, which tells LG's decoder to add the two. The
   coded pictures are copied, not encoded again, and the metadata goes out as profile 8.1.
@@ -527,6 +527,8 @@ and DTS in MKV are unaffected.
   - webOS 25: LG's decoder shows the enhancement layer by itself once five of its pictures came in
     a row. So never more than four grey ones go out together. With five, the first picture after a
     skip was wrong, for as long as the player was still loading.
+  - The profile 7 factory is `dovip7felparse`. Legacy boot hooks and demuxers can
+    still use the lower-ranked `dovifelparse` alias; it is present only when P7 FEL is active.
   - webOS 26: the 4K layer gets 8 buffers, whatever the stream asks for, and one more reference
     than the stream declares drops the picture. So no grey picture holds a buffer there, and the
     stream declares level 6. The decoder shows the enhancement layer whenever a frame's 4K picture
